@@ -14,13 +14,20 @@ from CUDA to CPU on out-of-memory errors or when no GPU is available.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 from typing import List, Optional, Sequence
 
 import numpy as np
+from dotenv import load_dotenv
 
-from rag.config import RAGConfig
+load_dotenv()
+
+MODEL_NAME = "intfloat/multilingual-e5-large"
+DEVICE = "auto"
+BATCH_SIZE = 16
+NORMALIZE = True
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +39,7 @@ def detect_best_device(preferred: str = "auto") -> str:
     try:
         import torch
     except ImportError:  # pragma: no cover
-        return "cpu"    
+        return "cpu"
     if preferred in ("auto", "cuda", "gpu"):
         if torch.cuda.is_available():
             return "cuda"
@@ -47,10 +54,10 @@ class LocalEmbedder:
 
     def __init__(
         self,
-        model_name: str = "intfloat/multilingual-e5-large",
-        device: str = "auto",
-        batch_size: int = 16,
-        normalize: bool = True,
+        model_name: str = MODEL_NAME,
+        device: str = DEVICE,
+        batch_size: int = BATCH_SIZE,
+        normalize: bool = NORMALIZE,
     ) -> None:
         self.model_name = model_name
         self.requested_device = device
@@ -69,25 +76,31 @@ class LocalEmbedder:
         device: Optional[str] = None,
         batch_size: Optional[int] = None,
         normalize: Optional[bool] = None,
-        config: Optional[RAGConfig] = None,
     ) -> "LocalEmbedder":
-        """Return a process-wide shared embedder (model loaded only once)."""
-        cfg = config or RAGConfig()
-        key = (
-            model_name or cfg.embedding_model,
-            device or cfg.embedding_device,
-            batch_size or cfg.embedding_batch_size,
-            cfg.embedding_normalize if normalize is None else normalize,
-        )
+
+        model_name = model_name or MODEL_NAME
+        device = device or DEVICE
+        if batch_size is None:
+            batch_size = BATCH_SIZE
+
+        if normalize is None:
+            normalize = NORMALIZE
+
+        signature = (model_name, device, batch_size, normalize)
+
         with cls._instance_lock:
-            inst = cls._instance
-            if inst is not None and inst.signature() == key:
-                return inst
-            new_inst = cls(
-                model_name=key[0], device=key[1], batch_size=key[2], normalize=key[3]
+            if cls._instance is not None:
+                if cls._instance.signature() == signature:
+                    return cls._instance
+
+            cls._instance = cls(
+                model_name=model_name,
+                device=device,
+                batch_size=batch_size,
+                normalize=normalize,
             )
-            cls._instance = new_inst
-            return new_inst
+
+            return cls._instance
 
     def signature(self) -> tuple:
         return (
@@ -118,12 +131,28 @@ class LocalEmbedder:
                     self.model_name, device=device
                 )
                 self._device = device
-            except Exception as exc:  # OOM / CUDA unavailable / download issue
-                if device == "cuda":
+            except Exception as exc:
+                error_message = str(exc).lower()
+
+                is_cuda_error = any(
+                    keyword in error_message
+                    for keyword in [
+                        "cuda",
+                        "out of memory",
+                        "cublas",
+                        "cudnn",
+                    ]
+                )
+
+                if device == "cuda" and is_cuda_error:
                     logger.warning(
-                        "CUDA embedding failed (%s). Falling back to CPU.", exc
+                        "CUDA loading failed (%s). Falling back to CPU.", exc
                     )
-                    self._model = SentenceTransformer(self.model_name, device="cpu")
+
+                    self._model = SentenceTransformer(
+                        self.model_name,
+                        device="cpu"
+                    )
                     self._device = "cpu"
                 else:
                     raise
@@ -195,7 +224,5 @@ class LocalEmbedder:
         return self._encode(texts, "query")
 
 
-def get_embedder(config: Optional[RAGConfig] = None) -> LocalEmbedder:
-    """Convenience accessor for the shared embedder."""
-    cfg = config or RAGConfig()
-    return LocalEmbedder.get(config=cfg)
+def get_embedder() -> LocalEmbedder:
+    return LocalEmbedder.get()
