@@ -1,9 +1,10 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from config.settings import settings
+from sqlalchemy.orm import Session
+from sqlalchemy import text
 
-from backend.config.settings import settings
-from backend.routes.chat import router as chat_router
-from backend.routes.trips import router as trips_router
+from database import get_db
 
 app = FastAPI(title=settings.app_name)
 
@@ -15,10 +16,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(trips_router, prefix="/api")
-app.include_router(chat_router, prefix="/api")
 
-
-@app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+@app.get("/")
+def health(db: Session = Depends(get_db)) :
+    result = db.execute(text("SELECT 1"))
+    return {"database": result.scalar()}

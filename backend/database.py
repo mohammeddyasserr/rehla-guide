@@ -1,26 +1,26 @@
-from __future__ import annotations
+import os
+from dotenv import load_dotenv
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker, declarative_base
 
-from copy import deepcopy
-from typing import Any
-from uuid import uuid4
+load_dotenv()
 
+DATABASE_URL = os.getenv("DATABASE_URL")
 
-class InMemoryDatabase:
-    def __init__(self) -> None:
-        self.trips: dict[str, dict[str, Any]] = {}
+engine = create_engine(DATABASE_URL)
 
-    def create_trip(self, data: dict[str, Any]) -> dict[str, Any]:
-        trip_id = str(uuid4())
-        trip = {"id": trip_id, **deepcopy(data)}
-        self.trips[trip_id] = trip
-        return deepcopy(trip)
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine
+)
 
-    def list_trips(self) -> list[dict[str, Any]]:
-        return deepcopy(list(self.trips.values()))
-
-    def get_trip(self, trip_id: str) -> dict[str, Any] | None:
-        trip = self.trips.get(trip_id)
-        return deepcopy(trip) if trip else None
+Base = declarative_base()
 
 
-database = InMemoryDatabase()
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
