@@ -4,8 +4,11 @@ from config.settings import settings
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from database import get_db
+from services.api_keys_rotator import APIKeyResponse, APIKeysRotator
 
 app = FastAPI(title=settings.app_name)
+
+api_keys_rotator = APIKeysRotator()
 
 app.add_middleware(
     CORSMiddleware,
@@ -21,4 +24,8 @@ def health(db: Session = Depends(get_db)):
     result = db.execute(text("SELECT 1"))
     return {"database": result.scalar()}
 
+
+@app.get("/test_api_keys", response_model=list[APIKeyResponse])
+def get_api_keys():
+    return api_keys_rotator.get_api()
 
