@@ -4,7 +4,7 @@ from config.settings import settings
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from database import get_db
-from services.api_keys_rotator import APIKeysRotator
+from services.api_keys_rotator import APIKeyResponse, APIKeysRotator
 
 app = FastAPI(title=settings.app_name)
 
@@ -25,8 +25,7 @@ def health(db: Session = Depends(get_db)):
     return {"database": result.scalar()}
 
 
-@app.get("/test_api_keys")
+@app.get("/test_api_keys", response_model=list[APIKeyResponse])
 def get_api_keys():
-    current= api_keys_rotator.get_api()
-    return current
+    return api_keys_rotator.get_api()
 
