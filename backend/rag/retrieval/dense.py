@@ -20,9 +20,13 @@ class DenseRetriever:
         self,
         store: ChromaStore,
         embedder: Optional[LocalEmbedder] = None,
+        top_k: int = 8,
+        min_relevance_threshold: float = 0.0,
     ) -> None:
         self.store = store
         self.embedder = embedder
+        self.top_k = top_k
+        self.min_relevance_threshold = min_relevance_threshold
 
     @staticmethod
     def _status_from(value: Optional[str]) -> VerificationStatus:
@@ -34,11 +38,12 @@ class DenseRetriever:
     def retrieve(
         self,
         query: str,
-        top_k: int = 8,
+        top_k: Optional[int] = None,
     ) -> List[RetrievedDocument]:
         """Embed the query locally and search ChromaDB.
         """
-        
+        result_top_k = self.top_k if top_k is None else top_k
+
         if not query or not query.strip():
             return []
         try:
@@ -50,7 +55,7 @@ class DenseRetriever:
         try:
             hits = self.store.query(
                 query_embedding=embedding,
-                top_k=top_k,
+                top_k=result_top_k,
             )
         except Exception:
             logger.exception("Chroma query failed")
@@ -61,7 +66,7 @@ class DenseRetriever:
             meta = hit.get("metadata") or {}
             similarity = hit.get("similarity")
             if similarity is not None and (
-                np.isnan(similarity) or similarity < self.config.min_relevance_threshold
+                np.isnan(similarity) or similarity < self.min_relevance_threshold
             ):
                 continue
             documents.append(

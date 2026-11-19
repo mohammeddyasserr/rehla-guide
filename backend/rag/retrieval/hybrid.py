@@ -27,10 +27,26 @@ class HybridRetriever:
         dense: DenseRetriever,
         sparse: SparseIndex,
         query_processor: QueryProcessor,
+        top_k: int = 4,
+        dense_top_k: int = 8,
+        sparse_top_k: int = 8,
+        rrf_k: int = 60,
+        dense_weight: float = 1.0,
+        sparse_weight: float = 1.0,
+        structured_weight: float = 1.5,
+        min_relevance_threshold: float = 0.0,
     ) -> None:
         self.dense = dense
         self.sparse = sparse
         self.qp = query_processor
+        self.top_k = top_k
+        self.dense_top_k = dense_top_k
+        self.sparse_top_k = sparse_top_k
+        self.rrf_k = rrf_k
+        self.dense_weight = dense_weight
+        self.sparse_weight = sparse_weight
+        self.structured_weight = structured_weight
+        self.min_relevance_threshold = min_relevance_threshold
 
     def retrieve(
         self,
@@ -38,8 +54,18 @@ class HybridRetriever:
         filters: Optional[Dict[str, Any]] = None,
         top_k: Optional[int] = None,
         processed: Optional[ProcessedQuery] = None,
+        dense_top_k: Optional[int] = None,
+        sparse_top_k: Optional[int] = None,
+        rrf_k: Optional[int] = None,
     ) -> RetrievalResult:
-        result_top_k = top_k
+        result_top_k = self.top_k if top_k is None else top_k
+        result_dense_top_k = (
+            self.dense_top_k if dense_top_k is None else dense_top_k
+        )
+        result_sparse_top_k = (
+            self.sparse_top_k if sparse_top_k is None else sparse_top_k
+        )
+        result_rrf_k = self.rrf_k if rrf_k is None else rrf_k
         pq = processed or self.qp.process(query)
         effective_filters = {**pq.filters, **(filters or {})}
         warnings: List[str] = list(pq.warnings)
@@ -50,20 +76,22 @@ class HybridRetriever:
 
         if pq.normalized:
             dense_docs = self.dense.retrieve(
-                query,
-                top_k=self.config.dense_top_k,
+                query, top_k=result_dense_top_k
             )
             if dense_docs:
                 methods.append("dense")
 
             sparse_hits = self.sparse.search(
-                query,
-                top_k=self.config.sparse_top_k,
+                query, top_k=result_sparse_top_k
             )
             if sparse_hits:
                 methods.append("sparse")
 
-        fused = self._rrf_fuse(dense_docs=dense_docs, sparse_hits=sparse_hits)
+        fused = self._rrf_fuse(
+            dense_docs=dense_docs,
+            sparse_hits=sparse_hits,
+            rrf_k=result_rrf_k,
+        )
 
         if not fused:
             warnings.append("no_relevant_results")
@@ -91,15 +119,16 @@ class HybridRetriever:
         self,
         dense_docs: List[RetrievedDocument],
         sparse_hits: List[Dict[str, Any]],
+        rrf_k: Optional[int] = None,
     ) -> List[RetrievedDocument]:
         """Fuse dense and sparse ranked lists with weighted RRF."""
         scores: Dict[str, float] = {}
         first_seen: Dict[str, RetrievedDocument] = {}
-        k = self.config.rrf_k
+        k = self.rrf_k if rrf_k is None else rrf_k
 
         for rank, doc in enumerate(dense_docs, start=1):
             scores[doc.doc_id] = scores.get(doc.doc_id, 0.0) + (
-                self.config.dense_weight / (k + rank)
+                self.dense_weight / (k + rank)
             )
             first_seen.setdefault(doc.doc_id, doc)
 
@@ -108,7 +137,7 @@ class HybridRetriever:
             doc_id = hit["doc_id"]
             sparse_doc_ids.add(doc_id)
             scores[doc_id] = scores.get(doc_id, 0.0) + (
-                self.config.sparse_weight / (k + rank)
+                self.sparse_weight / (k + rank)
             )
             if doc_id not in first_seen:
                 meta = hit.get("metadata", {})

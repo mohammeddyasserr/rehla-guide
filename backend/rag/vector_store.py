@@ -18,7 +18,9 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from rag.config import RAGConfig
+CHROMA_PERSIST_DIRECTORY = "/rag"
+CHROMA_COLLECTION_NAME = "rehlai_knowledge"
+INGEST_MANIFEST_NAME = "ingest_manifest.json"
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +38,9 @@ class VectorStoreError(Exception):
 class ChromaStore:
     """Thin, explicit wrapper around a persistent Chroma collection."""
 
-    def __init__(self, config: RAGConfig) -> None:
-        self.config = config
-        self.persist_directory = Path(config.chroma_persist_directory)
-        self.collection_name = config.chroma_collection_name
+    def __init__(self) -> None:
+        self.persist_directory = Path(CHROMA_PERSIST_DIRECTORY)
+        self.collection_name = CHROMA_COLLECTION_NAME
         self._client = None
         self._collection = None
         self._dimension: Optional[int] = None
@@ -107,7 +108,7 @@ class ChromaStore:
         except Exception:
             pass
         self._collection = None
-        manifest = self.persist_directory / self.config.ingest_manifest_name
+        manifest = self.persist_directory / INGEST_MANIFEST_NAME
         if manifest.is_file():
             manifest.unlink()
         logger.info("Chroma collection '%s' reset", self.collection_name)
@@ -252,11 +253,11 @@ class ChromaStore:
 
     # ------------------------------------------------------------------
     def save_manifest(self, fingerprints: Dict[str, str]) -> None:
-        manifest = self.persist_directory / self.config.ingest_manifest_name
+        manifest = self.persist_directory / INGEST_MANIFEST_NAME
         manifest.write_text(json.dumps(fingerprints, ensure_ascii=False, indent=2), "utf-8")
 
     def load_manifest(self) -> Dict[str, str]:
-        manifest = self.persist_directory / self.config.ingest_manifest_name
+        manifest = self.persist_directory / INGEST_MANIFEST_NAME
         if manifest.is_file():
             try:
                 return json.loads(manifest.read_text("utf-8"))

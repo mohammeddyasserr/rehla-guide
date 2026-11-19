@@ -17,11 +17,14 @@ logger = logging.getLogger(__name__)
 class SparseIndex:
     """BM25 index over the KB corpus with Arabic-aware tokenization."""
 
-    def __init__(self, store: ChromaStore) -> None:
+    def __init__(self,
+                  store: ChromaStore,
+                top_k: int = 8,) -> None:
         self.store = store
         self._bm25: Optional[BM25Okapi] = None
         self._docs: List[Dict[str, Any]] = []
         self._tokenized: List[List[str]] = []
+        self.top_k = top_k
         self.refresh()
 
     def rebuild(self, corpus: List[Dict[str, Any]]) -> None:
@@ -47,7 +50,7 @@ class SparseIndex:
         self.rebuild(self.store.get_all_documents())
 
     # ------------------------------------------------------------------
-    def search(self, query: str, top_k: int = 8) -> List[Dict[str, Any]]:
+    def search(self, query: str, top_k:Optional[int] = None) -> List[Dict[str, Any]]:
         """Keyword search. Returns doc_id/content/metadata/score hits."""
         if self._bm25 is None or not query or not query.strip():
             return []
@@ -59,7 +62,8 @@ class SparseIndex:
             zip(range(len(self._docs)), scores), key=lambda pair: pair[1], reverse=True
         )
         hits: List[Dict[str, Any]] = []
-        for idx, score in ranked[: max(0, top_k)]:
+        result_top_k = self.top_k if top_k is None else top_k
+        for idx, score in ranked[: max(0, result_top_k)]:
             if score <= 0:
                 break
             doc = self._docs[idx]
