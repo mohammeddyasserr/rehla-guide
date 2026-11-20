@@ -19,7 +19,7 @@ class DenseRetriever:
     def __init__(
         self,
         store: ChromaStore,
-        embedder: Optional[LocalEmbedder] = None,
+        embedder: LocalEmbedder,
         top_k: int = 8,
         min_relevance_threshold: float = 0.0,
     ) -> None:

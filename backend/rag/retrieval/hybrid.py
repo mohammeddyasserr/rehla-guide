@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from rag.retrieval.dense import DenseRetriever
 from rag.retrieval.sparse import SparseIndex
 from rag.schemas import RetrievalResult, RetrievedDocument, SourceType
-
+from rag.embeddings import LocalEmbedder
 logger = logging.getLogger(__name__)
 
 
@@ -31,9 +31,12 @@ class HybridRetriever:
         rrf_k: int = 60,
         dense_weight: float = 1.0,
         sparse_weight: float = 1.0,
-        structured_weight: float = 1.5,
         min_relevance_threshold: float = 0.0,
+        embedder: Optional[LocalEmbedder] = None,
+
     ) -> None:
+        self.embedder = embedder
+
         self.dense = dense
         self.sparse = sparse
         self.top_k = top_k
@@ -42,7 +45,6 @@ class HybridRetriever:
         self.rrf_k = rrf_k
         self.dense_weight = dense_weight
         self.sparse_weight = sparse_weight
-        self.structured_weight = structured_weight
         self.min_relevance_threshold = min_relevance_threshold
 
     def retrieve(
@@ -53,8 +55,10 @@ class HybridRetriever:
         dense_top_k: Optional[int] = None,
         sparse_top_k: Optional[int] = None,
         rrf_k: Optional[int] = None,
-    ) -> RetrievalResult:
+        embedder: Optional[LocalEmbedder] = None,
 
+    ) -> RetrievalResult:
+        embedder=self.embedder
         result_top_k = self.top_k if top_k is None else top_k
 
         result_dense_top_k = (
@@ -77,6 +81,7 @@ class HybridRetriever:
         dense_docs = self.dense.retrieve(
             query,
             top_k=result_dense_top_k,
+            embedder=embedder,
         )
 
         if dense_docs:
