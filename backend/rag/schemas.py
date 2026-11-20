@@ -33,7 +33,6 @@ class RetrievedDocument(BaseModel):
 
     doc_id: str
     content: str
-    place_id: Optional[str] = None
     collection: str = "document"
     section: Optional[str] = None
     score: Optional[float] = None

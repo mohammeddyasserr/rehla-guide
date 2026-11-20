@@ -149,7 +149,6 @@ class HybridRetriever:
                 first_seen[doc_id] = RetrievedDocument(
                     doc_id=doc_id,
                     content=hit.get("content", ""),
-                    place_id=meta.get("place_id"),
                     collection=str(meta.get("collection", "document")),
                     section=meta.get("section"),
                     score=None,

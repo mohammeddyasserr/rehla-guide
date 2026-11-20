@@ -1,4 +1,3 @@
-
 """Convert extracted PDF content into chunks ready for embedding."""
 
 import hashlib
@@ -140,6 +139,7 @@ class KBChunker:
 
         documents = []
         seen_ids = set()
+        global_chunk_index = 0
 
         for item in extracted_content:
             cleaned_content = self._clean_content(item.content)
@@ -149,7 +149,7 @@ class KBChunker:
 
             chunks = self._split_if_needed(cleaned_content)
 
-            for chunk_index, chunk in enumerate(chunks):
+            for chunk in chunks:
                 table_index = item.table_index or 0
 
                 doc_id = self._create_doc_id(
@@ -157,7 +157,7 @@ class KBChunker:
                     page_number=item.page_number,
                     content_type=item.content_type,
                     table_index=table_index,
-                    chunk_index=chunk_index,
+                    chunk_index=global_chunk_index,
                 )
 
                 if doc_id in seen_ids:
@@ -171,17 +171,19 @@ class KBChunker:
                     "page_end": item.page_number,
                     "content_type": item.content_type,
                     "table_index": table_index,
-                    "chunk_index": chunk_index,
+                    "chunk_index": global_chunk_index,
                     "language": self._detect_language(chunk),
                 }
 
                 documents.append(
                     KBDocument(
                         doc_id=doc_id,
-                        content=chunk,
+                        content=chunk.strip(),
                         metadata=metadata,
                     )
                 )
+
+                global_chunk_index += 1
 
         logger.info(
             "Created %d chunks from extracted PDF content.",

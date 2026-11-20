@@ -66,7 +66,6 @@ class DenseRetriever:
                 RetrievedDocument(
                     doc_id=hit["doc_id"],
                     content=hit.get("content", ""),
-                    place_id=meta.get("place_id"),
                     collection=str(meta.get("collection", "document")),
                     section=meta.get("section"),
                     score=similarity,
