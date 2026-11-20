@@ -1,4 +1,3 @@
-
 """Load PDF documents from Supabase Storage."""
 
 import logging
@@ -7,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
@@ -55,6 +55,50 @@ def _get_storage_config():
         )
 
     return docs_url.rstrip("/"), database_url, bucket_name
+
+
+def _get_upload_storage_config():
+    """Read Supabase upload configuration from environment variables."""
+
+    load_dotenv()
+
+    docs_url = os.getenv("DOCS")
+    if not docs_url:
+        raise KBLoadError("DOCS is missing from environment variables.")
+
+    parsed = urlparse(docs_url.rstrip("/"))
+    parts = parsed.path.strip("/").split("/")
+
+    try:
+        public_index = parts.index("public")
+        bucket_name = parts[public_index + 1]
+    except (ValueError, IndexError):
+        raise KBLoadError("Invalid DOCS URL.")
+
+    supabase_url = os.getenv("SUPABASE_URL") or f"{parsed.scheme}://{parsed.netloc}"
+
+    api_key = next(
+        (
+            os.getenv(name)
+            for name in (
+                "SUPABASE_SERVICE_ROLE_KEY",
+                "SUPABASE_KEY",
+                "SUPABASE_ANON_KEY",
+                "SERVICE_ROLE_KEY",
+                "ANON_KEY",
+                "VITE_SUPABASE_ANON_KEY",
+            )
+            if os.getenv(name)
+        ),
+        None,
+    )
+
+    if not api_key:
+        raise KBLoadError(
+            "A Supabase service-role or anon key is missing from environment variables."
+        )
+
+    return docs_url.rstrip("/"), supabase_url.rstrip("/"), bucket_name, api_key
 
 
 def list_pdf_files() -> List[Dict[str, Any]]:
@@ -136,6 +180,63 @@ def download_pdf(file_path: str) -> PDFFile:
         raise KBLoadError(
             f"Could not download PDF: {file_path}"
         ) from exc
+
+
+def _storage_request(method: str, url: str, api_key: str, content: bytes = None, headers: dict = None):
+    request_headers = {
+        "Authorization": f"Bearer {api_key}",
+        "apikey": api_key,
+    }
+    if headers:
+        request_headers.update(headers)
+
+    request = Request(url, data=content, headers=request_headers, method=method)
+
+    try:
+        with urlopen(request, timeout=60) as response:
+            return response.read()
+    except HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise KBLoadError(
+            f"Supabase Storage request failed ({exc.code}): {detail}"
+        ) from exc
+    except URLError as exc:
+        raise KBLoadError(f"Could not reach Supabase Storage: {exc.reason}") from exc
+
+
+def upload_pdf(filename: str, content: bytes) -> str:
+    """Upload a PDF to the DOCS bucket and return its encoded object name."""
+
+    if not filename.lower().endswith(".pdf"):
+        raise KBLoadError("Only PDF files are allowed.")
+
+    if not content.startswith(b"%PDF"):
+        raise KBLoadError("Invalid PDF file.")
+
+    _, supabase_url, bucket_name, api_key = _get_upload_storage_config()
+    encoded_name = quote(filename, safe="/")
+    upload_url = f"{supabase_url}/storage/v1/object/{bucket_name}/{encoded_name}"
+
+    _storage_request(
+        "POST",
+        upload_url,
+        api_key,
+        content,
+        {
+            "Content-Type": "application/pdf",
+            "x-upsert": "false",
+        },
+    )
+
+    return encoded_name
+
+
+def delete_pdf(encoded_name: str):
+    """Delete a PDF object from the DOCS bucket."""
+
+    _, supabase_url, bucket_name, api_key = _get_upload_storage_config()
+    delete_url = f"{supabase_url}/storage/v1/object/{bucket_name}/{encoded_name}"
+    _storage_request("DELETE", delete_url, api_key)
 
 
 def load_pdfs_from_supabase() -> List[PDFFile]:
