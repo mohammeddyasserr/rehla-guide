@@ -30,7 +30,7 @@ class HybridRetriever:
         self,
         dense: DenseRetriever,
         sparse: SparseIndex,
-        top_k: int = 4,
+        top_k: int = 8,
         dense_top_k: int = 8,
         sparse_top_k: int = 8,
         rrf_k: int = 60,

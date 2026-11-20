@@ -10,8 +10,11 @@ from rag.embeddings import LocalEmbedder, get_embedder
 
 
 def rag_tool(
-    dense_weight: float = 2,
-    sparse_weight: float = 2,
+    dense_weight: float = 1,
+    sparse_weight: float = 0,
+    top_k: int = 7,
+    dense_top_k: int = 8,
+    sparse_top_k: int = 8,
     min_relevance_threshold: float = 0.0,
     query: str = "mohammed",
     embedder: Optional[LocalEmbedder] = None,
@@ -40,6 +43,9 @@ def rag_tool(
         sparse_weight=sparse_weight,
         min_relevance_threshold=min_relevance_threshold,
         embedder=embedder,
+        top_k=top_k,
+        dense_top_k=dense_top_k,
+        sparse_top_k=sparse_top_k,
     )
 
     # Retrieve documents

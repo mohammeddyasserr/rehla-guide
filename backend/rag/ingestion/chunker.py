@@ -38,8 +38,8 @@ class KBChunker:
 
     def __init__(
         self,
-        chunk_size: int = 300,
-        chunk_overlap: int = 45,
+        chunk_size: int = 600,
+        chunk_overlap: int = 80,
     ) -> None:
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
@@ -47,7 +47,7 @@ class KBChunker:
         self._splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
-            separators=["\n\n", "\n", ". ", "! ", "? ", "; ", " ", ""],
+            separators=["\n", ". ", "! ", "? ", "; ", " ", ""],
             keep_separator=True,
         )
 
