@@ -1,3 +1,4 @@
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from config.settings import settings
@@ -6,12 +7,12 @@ from sqlalchemy import text
 from database import get_db
 from services.api_keys_rotator import APIKeyResponse, APIKeysRotator
 from rag.embeddings import LocalEmbedder
-from agents.tools.rag import rag_tool
+from agents.tools.rag_tool import rag_tool
+
 app = FastAPI(title=settings.app_name)
 
 api_keys_rotator = APIKeysRotator()
-
-global_embedder=LocalEmbedder()
+global_embedder = LocalEmbedder()
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,6 +33,11 @@ def health(db: Session = Depends(get_db)):
 def get_api_keys():
     return api_keys_rotator.get_api()
 
+
 @app.get("/test_retrieval")
-def get_retrieval():
-    return rag_tool(embedder=global_embedder)
+def get_retrieval(query: str = "mohammed"):
+    result = rag_tool(
+        query=query,
+        embedder=global_embedder,
+    )
+    return result.model_dump()

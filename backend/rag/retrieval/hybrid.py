@@ -81,7 +81,6 @@ class HybridRetriever:
         dense_docs = self.dense.retrieve(
             query,
             top_k=result_dense_top_k,
-            embedder=embedder,
         )
 
         if dense_docs:
