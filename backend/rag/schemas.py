@@ -36,14 +36,17 @@ class SourceType(str, Enum):
 
 
 class SourceMetadata(BaseModel):
-    """Provenance of a document / structured record."""
-
     kb_name: Optional[str] = None
     kb_version: Optional[str] = None
     kb_last_updated: Optional[str] = None
-    source_file: Optional[str] = None          # e.g. giza_pyramids/info.json
-    record_id: Optional[str] = None            # original landmark/place id
-    last_updated: Optional[str] = None         # record-level freshness
+    source_file: Optional[str] = None
+
+    page_number: Optional[int] = None
+    page_end: Optional[int] = None
+    content_type: Optional[str] = None
+
+    record_id: Optional[str] = None
+    last_updated: Optional[str] = None
     disclaimer: Optional[str] = None
 
 
