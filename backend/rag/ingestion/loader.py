@@ -197,6 +197,12 @@ def _storage_request(method: str, url: str, api_key: str, content: bytes = None,
             return response.read()
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
+        if exc.code == 403 or "row-level security policy" in detail.lower() or "unauthorized" in detail.lower():
+            raise KBLoadError(
+                "Supabase Storage rejected the upload or delete because of row-level security. "
+                "Configure SUPABASE_SERVICE_ROLE_KEY for backend storage operations, or add a matching "
+                "INSERT/DELETE RLS policy for the 'docs' bucket."
+            ) from exc
         raise KBLoadError(
             f"Supabase Storage request failed ({exc.code}): {detail}"
         ) from exc
