@@ -84,7 +84,7 @@ pydantic==2.14.3
 pydantic-settings==2.16.3
 pydantic_core==2.50.4
 Pygments==2.21.0
-pymupdf==1.28.2
+pymupdf==2.1
 pymupdf4llm==2.1
 pymupdf_layout==2.1
 pypdfium2==5.15.2
