@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from rag.schemas import RetrievedDocument, SourceMetadata, SourceType, VerificationMetadata, VerificationStatus
+from rag.schemas import RetrievedDocument, SourceMetadata, SourceType
 from rag.vector_store import ChromaStore
 from rag.embeddings import LocalEmbedder
 
@@ -27,13 +27,6 @@ class DenseRetriever:
         self.embedder = embedder
         self.top_k = top_k
         self.min_relevance_threshold = min_relevance_threshold
-
-    @staticmethod
-    def _status_from(value: Optional[str]) -> VerificationStatus:
-        try:
-            return VerificationStatus(value) if value else VerificationStatus.UNVERIFIED
-        except ValueError:
-            return VerificationStatus.UNVERIFIED
 
     def retrieve(
         self,
@@ -76,16 +69,10 @@ class DenseRetriever:
                     place_id=meta.get("place_id"),
                     collection=str(meta.get("collection", "document")),
                     section=meta.get("section"),
-                    metadata=dict(meta),
                     score=similarity,
                     distance=hit.get("distance"),
                     rank=rank,
                     source_type=SourceType.DENSE,
-                    verification=VerificationMetadata(
-                        status=self._status_from(meta.get("verification_status")),
-                        last_verified=meta.get("last_verified"),
-                        notes=meta.get("kb_disclaimer"),
-                    ), #####da ehhhhhhhhhhhh
                     source=SourceMetadata(
                         source_file=meta.get("source_file"),
                         page_number=meta.get("page_number"),

@@ -18,8 +18,6 @@ from rag.schemas import (
     RetrievedDocument,
     SourceMetadata,
     SourceType,
-    VerificationMetadata,
-    VerificationStatus,
 )
 from rag.embeddings import LocalEmbedder
 logger = logging.getLogger(__name__)
@@ -154,17 +152,9 @@ class HybridRetriever:
                     place_id=meta.get("place_id"),
                     collection=str(meta.get("collection", "document")),
                     section=meta.get("section"),
-                    metadata=dict(meta),
                     score=None,
                     rank=rank,
                     source_type=SourceType.SPARSE,
-                    verification=VerificationMetadata(
-                        status=VerificationStatus(meta.get("verification_status"))
-                        if meta.get("verification_status") in VerificationStatus._value2member_map_
-                        else VerificationStatus.UNVERIFIED,
-                        last_verified=meta.get("last_verified"),
-                        notes=meta.get("kb_disclaimer") or meta.get("disclaimer"),
-                    ),
                     source=SourceMetadata(
                         source_file=meta.get("source_file"),
                         page_number=meta.get("page_number"),
