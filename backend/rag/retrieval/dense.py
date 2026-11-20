@@ -88,9 +88,13 @@ class DenseRetriever:
                     ), #####da ehhhhhhhhhhhh
                     source=SourceMetadata(
                         source_file=meta.get("source_file"),
-                        kb_version=meta.get("kb_version"),
-                        kb_last_updated=meta.get("kb_last_updated"),
-                    ), # da ehhhhhhhhhhhhhh
+                        page_number=meta.get("page_number"),
+                        page_end=meta.get("page_end"),
+                        content_type=meta.get("content_type"),
+                        table_index=meta.get("table_index"),
+                        chunk_index=meta.get("chunk_index"),
+                        language=meta.get("language"),
+                    ),
                 )
             )
         return documents

@@ -13,7 +13,14 @@ from typing import Any, Dict, List, Optional
 
 from rag.retrieval.dense import DenseRetriever
 from rag.retrieval.sparse import SparseIndex
-from rag.schemas import RetrievalResult, RetrievedDocument, SourceType
+from rag.schemas import (
+    RetrievalResult,
+    RetrievedDocument,
+    SourceMetadata,
+    SourceType,
+    VerificationMetadata,
+    VerificationStatus,
+)
 from rag.embeddings import LocalEmbedder
 logger = logging.getLogger(__name__)
 
@@ -50,7 +57,6 @@ class HybridRetriever:
     def retrieve(
         self,
         query: str,
-        filters: Optional[Dict[str, Any]] = None,
         top_k: Optional[int] = None,
         dense_top_k: Optional[int] = None,
         sparse_top_k: Optional[int] = None,
@@ -71,29 +77,25 @@ class HybridRetriever:
 
         result_rrf_k = self.rrf_k if rrf_k is None else rrf_k
 
-        warnings: List[str] = []
-        methods: List[str] = []
-
         dense_docs: List[RetrievedDocument] = []
         sparse_hits: List[Dict[str, Any]] = []
+        methods_used: List[str] = []
 
         # Dense retrieval
         dense_docs = self.dense.retrieve(
             query,
             top_k=result_dense_top_k,
         )
-
         if dense_docs:
-            methods.append("dense")
+            methods_used.append("dense")
 
         # Sparse retrieval
         sparse_hits = self.sparse.search(
             query,
             top_k=result_sparse_top_k,
         )
-
         if sparse_hits:
-            methods.append("sparse")
+            methods_used.append("sparse")
 
         # Fuse dense and sparse results using RRF
         fused = self._rrf_fuse(
@@ -102,20 +104,10 @@ class HybridRetriever:
             rrf_k=result_rrf_k,
         )
 
-        if not fused:
-            warnings.append("no_relevant_results")
-
         return RetrievalResult(
             query=query,
             documents=fused[:result_top_k],
-            structured_records=[],
-            structured_extras=[],
-            intent=None,
-            intents=[],
-            detected_entities={},
-            filters=filters or {},
-            methods_used=sorted(set(methods)),
-            warnings=warnings,
+            methods_used=methods_used,
         )
 
     def _rrf_fuse(
@@ -166,6 +158,22 @@ class HybridRetriever:
                     score=None,
                     rank=rank,
                     source_type=SourceType.SPARSE,
+                    verification=VerificationMetadata(
+                        status=VerificationStatus(meta.get("verification_status"))
+                        if meta.get("verification_status") in VerificationStatus._value2member_map_
+                        else VerificationStatus.UNVERIFIED,
+                        last_verified=meta.get("last_verified"),
+                        notes=meta.get("kb_disclaimer") or meta.get("disclaimer"),
+                    ),
+                    source=SourceMetadata(
+                        source_file=meta.get("source_file"),
+                        page_number=meta.get("page_number"),
+                        page_end=meta.get("page_end"),
+                        content_type=meta.get("content_type"),
+                        table_index=meta.get("table_index"),
+                        chunk_index=meta.get("chunk_index"),
+                        language=meta.get("language"),
+                    ),
                 )
 
         # Identify documents retrieved by both methods
