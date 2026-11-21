@@ -10,7 +10,7 @@ from database import get_db
 from services.api_keys_rotator import APIKeyResponse, APIKeysRotator
 from rag.embeddings import LocalEmbedder
 ################## tools testing #####################################
-from agents.tools.rag_tool import rag_tool
+from agent.tools.rag_tool import rag_tool
 
 ################### routers #####################################
 from routes.upload import router as upload_router
