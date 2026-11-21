@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-CHROMA_PERSIST_DIRECTORY = "/rag"
+CHROMA_PERSIST_DIRECTORY = str(Path(__file__).resolve().parent)
 CHROMA_COLLECTION_NAME = "rehlai_knowledge"
 INGEST_MANIFEST_NAME = "ingest_manifest.json"
 
