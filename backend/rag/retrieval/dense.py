@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from rag.schemas import RetrievedDocument, SourceMetadata, SourceType, VerificationMetadata, VerificationStatus
+from rag.schemas import RetrievedDocument, SourceMetadata, SourceType
 from rag.vector_store import ChromaStore
 from rag.embeddings import LocalEmbedder
 
@@ -19,7 +19,7 @@ class DenseRetriever:
     def __init__(
         self,
         store: ChromaStore,
-        embedder: Optional[LocalEmbedder] = None,
+        embedder: LocalEmbedder,
         top_k: int = 8,
         min_relevance_threshold: float = 0.0,
     ) -> None:
@@ -27,13 +27,6 @@ class DenseRetriever:
         self.embedder = embedder
         self.top_k = top_k
         self.min_relevance_threshold = min_relevance_threshold
-
-    @staticmethod
-    def _status_from(value: Optional[str]) -> VerificationStatus:
-        try:
-            return VerificationStatus(value) if value else VerificationStatus.UNVERIFIED
-        except ValueError:
-            return VerificationStatus.UNVERIFIED
 
     def retrieve(
         self,
@@ -73,24 +66,21 @@ class DenseRetriever:
                 RetrievedDocument(
                     doc_id=hit["doc_id"],
                     content=hit.get("content", ""),
-                    place_id=meta.get("place_id"),
                     collection=str(meta.get("collection", "document")),
                     section=meta.get("section"),
-                    metadata=dict(meta),
                     score=similarity,
                     distance=hit.get("distance"),
                     rank=rank,
                     source_type=SourceType.DENSE,
-                    verification=VerificationMetadata(
-                        status=self._status_from(meta.get("verification_status")),
-                        last_verified=meta.get("last_verified"),
-                        notes=meta.get("kb_disclaimer"),
-                    ), #####da ehhhhhhhhhhhh
                     source=SourceMetadata(
                         source_file=meta.get("source_file"),
-                        kb_version=meta.get("kb_version"),
-                        kb_last_updated=meta.get("kb_last_updated"),
-                    ), # da ehhhhhhhhhhhhhh
+                        page_number=meta.get("page_number"),
+                        page_end=meta.get("page_end"),
+                        content_type=meta.get("content_type"),
+                        table_index=meta.get("table_index"),
+                        chunk_index=meta.get("chunk_index"),
+                        language=meta.get("language"),
+                    ),
                 )
             )
         return documents
