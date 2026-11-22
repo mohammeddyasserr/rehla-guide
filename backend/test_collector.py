@@ -1,7 +1,7 @@
 import os
 from dotenv import load_dotenv
 from openai import OpenAI
-from agent.agents.planning.agent import create_planning_agent
+from agent.agents.collector.agent import create_planning_agent
 
 load_dotenv()
 

@@ -26,6 +26,7 @@ class RehlaState(TypedDict, total=False):
     itinerary: dict
 
     # Route
+    starting_point: str | dict[str, Any]
     route: dict
 
     # Budget

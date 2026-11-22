@@ -8,19 +8,6 @@ from uuid import UUID
 from agent.tools.maps_tools import order_places_by_road_distance
 
 
-def _latest_user_text(messages: list[Any]) -> str:
-    for message in reversed(messages):
-        if isinstance(message, dict):
-            role = message.get("role") or message.get("type")
-            content = message.get("content", "")
-        else:
-            role = getattr(message, "type", None) or getattr(message, "role", None)
-            content = getattr(message, "content", "")
-        if role in ("user", "human") and isinstance(content, str):
-            return content.strip()
-    return ""
-
-
 def _matches_place(value: Any, places: list[dict[str, Any]]) -> dict[str, Any] | None:
     if isinstance(value, dict):
         value_id = value.get("id")
@@ -97,11 +84,9 @@ def _route_agent(state: dict[str, Any]) -> dict[str, Any]:
         }
 
     requirements = state.get("trip_requirements") or {}
-    requested_start = (
-        state.get("starting_point")
-        or requirements.get("starting_point")
-        or _latest_user_text(state.get("messages", []))
-    )
+    # Planning Agent owns requirement collection; use its starting_point as
+    # the source of truth for route origin.
+    requested_start = requirements.get("starting_point")
     starting_point = _resolve_starting_point(requested_start, selected_places)
 
     if starting_point is None:

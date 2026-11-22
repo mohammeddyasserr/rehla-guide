@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.llm import ask
 
-from agent.agents.planning.prompts import PLANNING_SYSTEM_PROMPT
+from agent.agents.collector.prompts import PLANNING_SYSTEM_PROMPT
 
 
 def _message_text(messages: list[Any]) -> str:
