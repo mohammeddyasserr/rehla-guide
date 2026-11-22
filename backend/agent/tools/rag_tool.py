@@ -1,12 +1,10 @@
-
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from rag.retrieval.hybrid import HybridRetriever
 from rag.retrieval.dense import DenseRetriever
 from rag.retrieval.sparse import SparseIndex
-from rag.schemas import RetrievalResult
-from rag.vector_store import ChromaStore
 from rag.embeddings import LocalEmbedder, get_embedder
+from rag.vector_store import ChromaStore
 
 
 def rag_tool(
@@ -18,7 +16,7 @@ def rag_tool(
     min_relevance_threshold: float = 0.0,
     query: str = "mohammed",
     embedder: Optional[LocalEmbedder] = None,
-) -> RetrievalResult:
+) -> Dict[str, Any]:
 
     # Initialize shared components
     store = ChromaStore()
@@ -48,10 +46,12 @@ def rag_tool(
         sparse_top_k=sparse_top_k,
     )
 
-    # Retrieve documents
-    retrieved_docs = retriever.retrieve(query)
-
-    return retrieved_docs
+    # Retrieve documents and return only their text content plus the query
+    result = retriever.retrieve(query)
+    return {
+        "query": result.query,
+        "documents": [document.content for document in result.documents],
+    }
 
 
 if __name__ == "__main__":

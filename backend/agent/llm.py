@@ -1,4 +1,5 @@
 import json
+from pyexpat.errors import messages
 
 
 def ask(
@@ -19,7 +20,7 @@ def ask(
     if tools:
         for _ in range(max_tool_rounds):
             response = groq_client.chat.completions.create(
-                model="openai/gpt-oss-20b",
+                model="openai/gpt-oss-120b",
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",
@@ -31,7 +32,8 @@ def ask(
             if not getattr(message, "tool_calls", None):
                 return message.content
 
-            messages.append(message.model_dump(exclude_none=True))
+            assistant_message = message.model_dump(exclude_none=True)
+            messages.append(assistant_message)
 
             registry = tool_registry or {}
             for call in message.tool_calls:

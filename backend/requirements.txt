@@ -1,5 +1,7 @@
 chromadb==1.5.9
 fastapi==0.165.0
+langgraph>=0.2
+openai>=1.0
 langchain-text-splitters==1.1.0
 numpy==2.5.5
 pdfplumber==0.11.10
@@ -15,3 +17,4 @@ torch==2.15.0
 uvicorn==0.54.0
 dotenv==0.9.9
 huggingface_hub==2.4.0
+openai
