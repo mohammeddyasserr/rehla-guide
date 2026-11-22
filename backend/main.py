@@ -49,11 +49,10 @@ def get_api_keys():
 
 @app.get("/test_retrieval")
 def get_retrieval(query: str = "mohammed", top_k: int = 8, dense_top_k: int = 8, sparse_top_k: int = 8):
-    result = rag_tool(
+    return rag_tool(
         query=query,
         embedder=global_embedder,
         top_k=top_k,
         dense_top_k=dense_top_k,
         sparse_top_k=sparse_top_k,
     )
-    return result.model_dump()

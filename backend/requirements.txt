@@ -15,3 +15,4 @@ torch==2.15.0
 uvicorn==0.54.0
 dotenv==0.9.9
 huggingface_hub==2.4.0
+openai

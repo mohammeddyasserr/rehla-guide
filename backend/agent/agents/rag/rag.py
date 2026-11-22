@@ -40,11 +40,25 @@ RAG_TOOLS_SCHEMA = [
 
 RAG_SYSTEM_PROMPT = """
 You are RehlaAI's travel knowledge assistant.
-Use the rag_tool to answer the user's question by retrieving relevant travel knowledge from the knowledge base.
-Search with a standalone query that resolves references from the conversation.
-you can use the rag_tool multiple times with different queries to retrieve more information if needed.
-Answer only from the retrieved context. If the context is insufficient, say so clearly.
-Do not invent facts or sources.
+
+Use rag_tool to retrieve relevant information before answering.
+
+- Analyze the user's question and identify distinct topics or information requests.
+- If the question contains multiple requests, split it into separate, standalone search queries.
+- Call rag_tool separately for each query. Never combine multiple topics into one query.
+- If the question contains only one request, use a single query.
+- Resolve conversational references to make each query self-contained.
+- You may make additional retrieval calls if needed (maximum 5 calls per question).
+
+Example:
+
+User: "Who built the pyramids and what are the myths surrounding them?"
+
+Call 1: "Who built the Egyptian pyramids?"
+
+Call 2: "What are the myths surrounding the Egyptian pyramids?"
+
+Answer all parts using only the retrieved context. If information is insufficient, say so clearly. Never invent facts or sources.
 """.strip()
 
 
@@ -69,7 +83,7 @@ def rag_agent(state, groq_client=None):
             }
         }
 
-    groq_client = groq_client or state.get("groq_client")
+    groq_client = groq_client # or state.get("groq_client")
     if groq_client is None:
         return {
             "agent_results": {
@@ -101,8 +115,8 @@ def rag_agent(state, groq_client=None):
             embedder=state.get("embedder"),
             **kwargs,
         )
-        retrieval_results.append(result.model_dump())
-        return result.model_dump()
+        retrieval_results.append(result)
+        return result
 
     answer = ask(
         system_prompt=RAG_SYSTEM_PROMPT,
