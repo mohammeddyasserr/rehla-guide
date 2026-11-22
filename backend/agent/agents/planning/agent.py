@@ -46,6 +46,8 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
     missing: list[str] = []
     if not requirements.get("destination"):
         missing.append("destination")
+    if not requirements.get("starting_point"):
+        missing.append("starting_point")
     if not requirements.get("duration_days") and not (
         requirements.get("start_date") and requirements.get("end_date")
     ):
@@ -65,6 +67,7 @@ def _clarification_message(missing: list[str]) -> str:
         "interests": "What are you interested in seeing or doing?",
         "budget_amount": "What is your approximate budget?",
         "budget_currency": "Which currency should I use for the budget?",
+        "starting_point": "Where would you like to start your trip from?",
     }
     return " ".join(questions[field] for field in missing)
 
