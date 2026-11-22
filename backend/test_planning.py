@@ -1,13 +1,14 @@
 import os
-from groq import Groq
 from dotenv import load_dotenv
-
+from openai import OpenAI
 from agent.agents.planning.agent import create_planning_agent
 
 load_dotenv()
 
-groq_client = Groq(
-    api_key=os.getenv("GROQ_API_KEY")
+
+groq_client = OpenAI(
+    api_key=os.getenv("GROQ_API_KEY"),
+    base_url="https://api.groq.com/openai/v1",
 )
 
 planning_agent = create_planning_agent(groq_client)
