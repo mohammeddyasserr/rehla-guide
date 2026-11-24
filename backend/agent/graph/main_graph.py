@@ -17,6 +17,11 @@ def route_after_places(state: RehlaState) -> str:
         return "end"
     return "budget"
 
+def route_after_budget(state: RehlaState) -> str:
+    if state.get("requires_user_input"):
+        return "end"
+    return "scheduler"
+
 def build_graph():
 
     builder = StateGraph(RehlaState)
@@ -32,6 +37,7 @@ def build_graph():
     builder.add_edge(START, "collector")
     builder.add_conditional_edges("collector", route_after_collector, {"end": END, "places": "places"})
     builder.add_conditional_edges("places", route_after_places, {"end": END, "budget": "budget"})
+    builder.add_conditional_edges("budget", route_after_budget, {"end": END, "scheduler": "scheduler"})
 
     # Add your conditional edges here
 

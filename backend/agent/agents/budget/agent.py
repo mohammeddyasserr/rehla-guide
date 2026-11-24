@@ -31,33 +31,15 @@ def budget_agent(state):
             }
         }
 
-    # 2. Validate requirements
-    if any(value is None for value in [
-        budget,
-        currency,
-        travelers_count,
-        children_count,
-        nationality
-    ]):
-        return failed("Missing budget requirements.")
-
-    if budget < 0 or travelers_count < 1:
-        return failed("Invalid budget or travelers count.")
-
-    if children_count < 0 or children_count > travelers_count:
-        return failed("Invalid children count.")
-
-    if not selected_places:
-        return failed("No selected places found.")
-
+    
     try:
-        # 3. Fetch places from database
+        # Fetch places from database
         places = get_selected_places(selected_places)
 
         if not places:
             return failed("No active selected places found.")
 
-        # 4. Calculate ticket costs
+        # Calculate ticket costs
         calculated_places = []
 
         for place in places:
@@ -74,23 +56,32 @@ def budget_agent(state):
 
             calculated_places.append(result)
 
-        # 6. Optimize places
-        budget_result = optimize_places(
+        # Optimize places
+        requires_user_decision, decision_message, budget_summary = optimize_places(
             places=calculated_places,
             budget=Decimal(str(budget)),
             currency=currency.upper()
         )
 
-        if budget_result["requires_user_decision"]:
-            return failed(budget_result["decision_message"])
+        if requires_user_decision:
+            return {
+                "requires_user_input": True,
+                "response": decision_message,
+                "agent_results": {
+                    "budget": {
+                        "status": "failed",
+                        "error": decision_message
+                    }
+                }
+            }
 
-        # 7. Return result
-        budget_summary = {
-            "status": "success",
-            **budget_result
-        }
+        #  Return result
         return {
-            "budget_summary": budget_summary,
+            "requires_user_input": False,
+            "budget_summary": {
+                "status": "success",
+                **budget_summary
+            },
             "agent_results": {
                 "budget": {
                     "status": "success",
