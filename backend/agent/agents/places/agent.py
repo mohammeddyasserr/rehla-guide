@@ -1,5 +1,9 @@
 from typing import Any
-from agent.tools.places_tools import search_places
+from agent.tools.places_tools import (
+    get_places,
+    match_place_name,
+    search_places,
+)
 
 
 PLACES_TOOLS_SCHEMA = [
@@ -40,10 +44,34 @@ PLACES_TOOLS_SCHEMA = [
 ]
 
 
+def _clarification_response(clarification_requests: list[dict[str, Any]]) -> str:
+    questions = []
 
-def _normalize_name(name: str) -> str:
-    """Normalize names before comparing them."""
-    return " ".join(name.strip().lower().split())
+    for request in clarification_requests:
+        requested_name = request["requested_name"]
+        candidate_names = [
+            place["name"] for place in request["options"]
+        ]
+
+        if candidate_names:
+            if len(candidate_names) == 1:
+                options = f"'{candidate_names[0]}'"
+            else:
+                options = (
+                    ", ".join(f"'{name}'" for name in candidate_names[:-1])
+                    + f", or '{candidate_names[-1]}'"
+                )
+            questions.append(
+                f"What do you mean by '{requested_name}'? "
+                f"Did you mean {options}?"
+            )
+        else:
+            questions.append(
+                f"I couldn't find a place matching '{requested_name}'. "
+                "Could you clarify the place name?"
+            )
+
+    return "\n".join(questions)
 
 
 def places_agent(state: dict[str, Any]) -> dict[str, Any]:
@@ -55,37 +83,20 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     must_visit_places = requirements.get("must_visit_places") or []
     interests = requirements.get("interests") or []
 
-    if not city:
-        return {
-            "agent_results": {
-                "places": {
-                    "status": "failed",
-                    "response": "Please specify the destination city first.",
-                },
-            }
-        }
-
     selected_places = state.get("selected_places") or []
     clarification_requests = []
     selected_ids = set()
+    city_places = get_places(city=city) if must_visit_places else []
 
     # 1. Find places explicitly requested by the user.
     for requested_name in must_visit_places:
-
-        results = search_places(
-            city=city,
-            name=requested_name,
+        match = match_place_name(
+            requested_name,
+            city_places,
         )
 
-        exact_matches = [
-            place
-            for place in results
-            if _normalize_name(place["name"])
-            == _normalize_name(requested_name)
-        ]
-
-        if len(exact_matches) == 1:
-            place = exact_matches[0]
+        if match["status"] in {"exact_match", "auto_match"}:
+            place = match["place"]
 
             if place["id"] not in selected_ids:
                 selected_places.append({
@@ -102,7 +113,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
                         "id": place["id"],
                         "name": place["name"],
                     }
-                    for place in results
+                    for place in match["candidates"]
                 ],
             })
 
@@ -110,9 +121,12 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     if clarification_requests:
         return {
             "selected_places": selected_places,
+            "requires_user_input": True,
+            "response": _clarification_response(clarification_requests),
             "agent_results": {
                 "places": {
                     "status": "failed",
+                    "error": "Some requested places require clarification.",
                     "clarification_requests": clarification_requests,
                 },
             },
@@ -137,6 +151,8 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     # 4. Return selected place IDs and priorities.
     return {
         "selected_places": selected_places,
+        "requires_user_input": False,
+        "response": None ,
         "agent_results": {
             "places": {
                 "status": "success",

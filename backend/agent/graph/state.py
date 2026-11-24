@@ -16,6 +16,7 @@ class RehlaState(TypedDict, total=False):
     user_id: str
     thread_id: str
     trip_id: str
+    requires_user_input: bool
 
     # Conversation
     messages: Annotated[list, add_messages]
@@ -23,7 +24,6 @@ class RehlaState(TypedDict, total=False):
     # Trip Requirements
     trip_requirements: dict
     missing_information: list[str]
-    requires_user_input: bool
 
     # Places
     selected_places: list[dict]

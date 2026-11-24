@@ -112,7 +112,6 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
             "trip_requirements": requirements,
             "missing_information": _missing_requirements(requirements),
             "requires_user_input": False,
-            "response": f"I couldn't collect the trip requirements: {error}",
             "agent_results": {
                 "collector": result,
             },
@@ -145,11 +144,10 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
 
     missing = _missing_requirements(requirements)
     needs_input = bool(missing)
-    response = (
-        _clarification_message(missing)
-        if needs_input
-        else "Trip requirements are ready for planning."
-    )
+    response = None
+    if needs_input :
+        response =  _clarification_message(missing)
+        
     return {
         "trip_requirements": requirements,
         "missing_information": missing,
@@ -158,9 +156,8 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         "agent_results": {
             "collector": {
                 "status": "failed" if needs_input else "success",
-                "missing_information": missing,
                 **(
-                    {"error": "Additional trip information is required."}
+                    {"error": f"Additional trip information is required: {missing}."}
                     if needs_input
                     else {}
                 ),

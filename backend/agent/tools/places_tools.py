@@ -2,21 +2,23 @@
 from typing import Optional
 from datetime import datetime
 
+from rapidfuzz import fuzz, process
 from sqlalchemy import func
 
 from database import SessionLocal
 from models.place import Place
 
 
-def get_places():
+def get_places(city: Optional[str] = None):
     db = SessionLocal()
 
     try:
-        places = (
-            db.query(Place)
-            .filter(Place.is_active.is_(True))
-            .all()
-        )
+        query = db.query(Place).filter(Place.is_active.is_(True))
+
+        if city:
+            query = query.filter(func.lower(Place.city) == city.strip().lower())
+
+        places = query.all()
 
         return [
             {
@@ -36,6 +38,70 @@ def get_places():
 
     finally:
         db.close()
+
+
+def normalize_name(name: str) -> str:
+    """Normalize names before comparing them."""
+    return " ".join(name.strip().lower().split())
+
+
+def match_place_name(requested_name: str, city_places: list[dict]):
+    normalized_input = normalize_name(requested_name)
+
+    exact_matches = [
+        place for place in city_places
+        if normalize_name(place["name"]) == normalized_input
+    ]
+
+    if len(exact_matches) == 1:
+        return {
+            "status": "exact_match",
+            "place": exact_matches[0],
+        }
+
+    if len(exact_matches) > 1:
+        return {
+            "status": "requires_user_input",
+            "candidates": exact_matches,
+        }
+
+    names = [normalize_name(place["name"]) for place in city_places]
+    ranked_results = process.extract(
+        normalized_input,
+        names,
+        scorer=fuzz.WRatio,
+        limit=5,
+        score_cutoff=60,
+    )
+    candidates = [
+        {
+            **city_places[index],
+            "similarity": score,
+        }
+        for _, score, index in ranked_results
+    ]
+
+    if not candidates:
+        return {
+            "status": "no_match",
+            "candidates": [],
+        }
+
+    best_score = candidates[0]["similarity"]
+    second_score = (
+        candidates[1]["similarity"] if len(candidates) > 1 else 0
+    )
+
+    if best_score >= 92 and best_score - second_score >= 10:
+        return {
+            "status": "auto_match",
+            "place": candidates[0],
+        }
+
+    return {
+        "status": "requires_user_input",
+        "candidates": candidates,
+    }
 
 
 def search_places(
