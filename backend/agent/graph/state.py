@@ -28,6 +28,7 @@ class RehlaState(TypedDict, total=False):
     itinerary: dict
 
     # Route
+    starting_point: str | dict[str, Any]
     route: dict
 
     # Budget
@@ -50,5 +51,3 @@ class RehlaState(TypedDict, total=False):
 
     # RAG
     rag_answer: list[dict[str, Any]]
-
-
