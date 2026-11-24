@@ -32,6 +32,7 @@ def get_places(city: Optional[str] = None):
                 "longitude": place.longitude,
                 "ticket_price": place.ticket_price,
                 "opening_hours": place.opening_hours,
+                "average_visit": place.average_visit,
             }
             for place in places
         ]
@@ -216,6 +217,7 @@ def search_places(
                 "longitude": place.longitude,
                 "ticket_price": place.ticket_price,
                 "opening_hours": place.opening_hours,
+                "average_visit": place.average_visit,
             })
 
         return results
@@ -251,6 +253,7 @@ def get_place_by_id(place_id: str):
             "longitude": place.longitude,
             "ticket_price": place.ticket_price,
             "opening_hours": place.opening_hours,
+            "average_visit": place.average_visit,
         }
 
     finally:

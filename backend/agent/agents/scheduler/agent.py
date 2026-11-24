@@ -10,8 +10,6 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 from agent.tools.maps_tools import _get_road_matrix
 from agent.tools.places_tools import get_place_by_id, search_places
 
-# average visit time should be added in database
-
 @dataclass
 class Place:
     id: str
@@ -133,7 +131,10 @@ def places_from_database(selected_places: Iterable[dict]) -> list[Place]:
         if record is None:
             raise ValueError(f"Selected place {place_id} is not active in the database")
         seen.add(place_id)
-        duration = selected.get("visit_min", selected.get("duration_minutes", 90))
+        duration = selected.get(
+            "visit_min",
+            selected.get("duration_minutes", record.get("average_visit", 90)),
+        )
         try:
             visit_min = max(90, int(duration))
         except (TypeError, ValueError):
@@ -302,14 +303,6 @@ def _trip_dates(requirements: dict[str, Any]) -> tuple[int, date]:
     duration = requirements.get("duration_days")
     if duration:
         return max(1, int(duration)), start
-
-    end_value = requirements.get("end_date")
-    if end_value:
-        try:
-            end = date.fromisoformat(str(end_value))
-            return max(1, (end - start).days + 1), start
-        except ValueError:
-            pass
     return 1, start
 
 

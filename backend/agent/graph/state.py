@@ -30,10 +30,12 @@ class RehlaState(TypedDict, total=False):
 
     #trip plan
     trip_plan: dict[str, Any]
+    plan_valid: bool
+    validation_errors: list[str]
 
     # Route
-    starting_point: str | dict[str, Any]
-    route: dict
+    # starting_point: str | dict[str, Any]
+    # route: dict
 
     # Budget
     budget_summary: dict
@@ -51,7 +53,7 @@ class RehlaState(TypedDict, total=False):
     # Agent Results
     agent_results: Annotated[dict[str, Any], or_]
 
-    feedback: Annotated[list[Feedback], add]
+    #  feedback: Annotated[list[Feedback], add]
     
     # # Errors
     # errors: list[dict]

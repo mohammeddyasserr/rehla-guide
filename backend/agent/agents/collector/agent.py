@@ -49,10 +49,11 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
         missing.append("destination")
     if not requirements.get("starting_point"):
         missing.append("starting_point")
-    if not requirements.get("duration_days") and not (
-        requirements.get("start_date") and requirements.get("end_date")
-    ):
-        missing.append("trip_dates_or_duration")
+    if not requirements.get("duration_days") :
+        missing.append("trip_duration")
+    if not requirements.get("start_date"):
+        missing.append("trip_start_date")
+
     for field in (
         "traveler_count",
         "children_count",
@@ -104,7 +105,8 @@ def _validate_requirements(requirements: dict[str, Any]) -> list[str]:
 def _clarification_message(missing: list[str]) -> str:
     questions = {
         "destination": "Where would you like to go?",
-        "trip_dates_or_duration": "What are your travel dates or trip duration?",
+        "duration_days": "How many days will your trip last?",
+        "start_date": "When will your trip start?",
         "traveler_count": "How many people are traveling?",
         "children_count": "How many children are traveling?",
         "nationality": "What is the travelers' nationality?",

@@ -14,9 +14,9 @@ def budget_agent(state):
 
     requirements = state.get("trip_requirements", {})
 
-    budget = requirements.get("budget")
-    currency = requirements.get("currency")
-    travelers_count = requirements.get("travelers_count")
+    budget = requirements.get("budget_amount")
+    currency = requirements.get("budget_currency")
+    travelers_count = requirements.get("traveler_count")
     children_count = requirements.get("children_count")
     nationality = requirements.get("nationality")
 

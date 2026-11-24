@@ -4,6 +4,7 @@ from sqlalchemy import (
     Text,
     Boolean,
     Float,
+    Integer,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -31,5 +32,6 @@ class Place(Base):
 
     ticket_price = Column(JSONB, default=dict)
     opening_hours = Column(JSONB, default=dict)
+    average_visit = Column(Integer)
 
     is_active = Column(Boolean, default=True)

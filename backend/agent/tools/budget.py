@@ -124,6 +124,7 @@ def get_place_by_id(place_id: str):
             "longitude": place.longitude,
             "ticket_price": place.ticket_price,
             "opening_hours": place.opening_hours,
+            "average_visit": place.average_visit,
         }
 
     finally:
@@ -171,6 +172,7 @@ def get_selected_places(selected_places: list[dict]) -> list[dict]:
                 "id": str(place.id),
                 "name": place.name,
                 "ticket_price": place.ticket_price,
+                "average_visit": place.average_visit,
                 "priority": item.get("priority", "optional")
             })
 

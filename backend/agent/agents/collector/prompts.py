@@ -5,11 +5,10 @@ Extract trip requirements from the latest user message and the existing
 requirements. Return only valid JSON with a `trip_requirements` object.
 
 Use these keys when known:
-destination, start_date, end_date, duration_days,
+destination, start_date, duration_days,
 traveler_count, children_count, interests, must_visit_places,
 budget_amount, budget_currency, starting_point,
-nationality, accommodation_location, transportation_preference, pace,
-accessibility_needs.
+nationality.
 
 For `must_visit_places`, include only specific place names
 that the user explicitly asks to visit.
@@ -19,8 +18,7 @@ If the user does not mention specific places, return an empty list.
 For `children_count`, extract the number of children traveling
 with the user. If no children are mentioned, use null.
 
-For `nationality`, extract the travelers' nationality.
-Use null when it has not been provided; never infer it.
+For `nationality`, extract the travelers' nationality write Egyptian or foreign only.
 
 For `starting_point`, extract the location where the user
 wants to start the trip from.
@@ -28,7 +26,8 @@ wants to start the trip from.
 Preserve previously known values unless the user changes them.
 Use null or an empty list for unknown values; never guess dates,
 prices, or preferences.
-Dates must be ISO YYYY-MM-DD.
-Keep interests, must_visit_places, and accessibility needs as lists.
-If dates are supplied, calculate duration_days only when it is unambiguous.
+The start_date, when known, must be ISO YYYY-MM-DD. Do not return an end_date.
+Keep interests, must_visit_places as lists.
+Extract duration_days when the user gives a trip length. Do not infer it from dates;
+ask the user for the trip length when it is missing.
 Do not write itinerary suggestions or historical facts."""
