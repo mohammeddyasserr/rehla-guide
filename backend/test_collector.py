@@ -1,7 +1,7 @@
 import os
 from dotenv import load_dotenv
 from openai import OpenAI
-from agent.agents.collector.agent import create_planning_agent
+from agent.agents.collector.agent import create_collector_agent
 
 load_dotenv()
 
@@ -11,7 +11,7 @@ groq_client = OpenAI(
     base_url="https://api.groq.com/openai/v1",
 )
 
-planning_agent = create_planning_agent(groq_client)
+collector_agent = create_collector_agent(groq_client)
 
 state = {
     "messages": [
@@ -20,11 +20,11 @@ state = {
             "content": "I want to travel to Paris for 5 days"
         }
     ],
-    "trip_requirements": {},
+    "trip_requirements": { 'traveler_count': 2},
     "agent_results": {}
 }
 
-result = planning_agent(state)
+result = collector_agent(state)
 
 print("\nResponse:")
 print(result["response"])

@@ -1,4 +1,4 @@
-"""Planning Agent: collect and merge trip requirements."""
+"""Collector Agent: collect and merge trip requirements."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from agent.llm import ask
 
-from agent.agents.collector.prompts import PLANNING_SYSTEM_PROMPT
+from agent.agents.collector.prompts import COLLECTOR_SYSTEM_PROMPT
 
 
 def _message_text(messages: list[Any]) -> str:
@@ -34,10 +34,10 @@ def _ask_json(system_prompt: str, user_message: str, groq_client: Any) -> dict[s
         groq_client=groq_client,
     )
     if not content:
-        raise ValueError("The Planning Agent returned an empty response.")
+        raise ValueError("The Collector Agent returned an empty response.")
     parsed = json.loads(content)
     if not isinstance(parsed, dict):
-        raise ValueError("The Planning Agent response must be a JSON object.")
+        raise ValueError("The Collector Agent response must be a JSON object.")
     return parsed
 
 
@@ -52,7 +52,14 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
         requirements.get("start_date") and requirements.get("end_date")
     ):
         missing.append("trip_dates_or_duration")
-    for field in ("traveler_count", "interests", "budget_amount", "budget_currency"):
+    for field in (
+        "traveler_count",
+        "children_count",
+        "nationality",
+        "interests",
+        "budget_amount",
+        "budget_currency",
+    ):
         value = requirements.get(field)
         if value is None or value == "" or value == []:
             missing.append(field)
@@ -64,6 +71,8 @@ def _clarification_message(missing: list[str]) -> str:
         "destination": "Where would you like to go?",
         "trip_dates_or_duration": "What are your travel dates or trip duration?",
         "traveler_count": "How many people are traveling?",
+        "children_count": "How many children are traveling?",
+        "nationality": "What is the travelers' nationality?",
         "interests": "What are you interested in seeing or doing?",
         "budget_amount": "What is your approximate budget?",
         "budget_currency": "Which currency should I use for the budget?",
@@ -72,22 +81,19 @@ def _clarification_message(missing: list[str]) -> str:
     return " ".join(questions[field] for field in missing)
 
 
-def create_planning_agent(groq_client: Any):
-    """Bind the Planning Agent to the application's already configured client.
+def create_collector_agent(groq_client: Any):
+    """Bind the Collector Agent to the application's already configured client.
 
     `backend.agent.llm.ask` owns model invocation; this factory only receives
     the client configured by the service/graph composition layer.
     """
-    if groq_client is None:
-        raise ValueError("Planning Agent requires the configured Groq client.")
+    def collector_agent(state: dict[str, Any]) -> dict[str, Any]:
+        return _collector_agent(state, groq_client)
 
-    def planning_agent(state: dict[str, Any]) -> dict[str, Any]:
-        return _planning_agent(state, groq_client)
-
-    return planning_agent
+    return collector_agent
 
 
-def _planning_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
+def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
     """Extract trip requirements and ask for required details that are missing.
 
     The node returns `requires_user_input=True` and a clarification response
@@ -97,25 +103,50 @@ def _planning_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
     messages = state.get("messages", [])
     latest_message = _message_text(messages)
     requirements = state.get("trip_requirements") or {}
-    if latest_message:
-        extracted = _ask_json(
-            PLANNING_SYSTEM_PROMPT,
-            json.dumps(
-                {"existing_requirements": requirements, "latest_user_message": latest_message},
-                ensure_ascii=False,
-            ),
-            groq_client,
-        )
-        updated = extracted.get("trip_requirements")
-        if not isinstance(updated, dict):
-            raise ValueError("Planning response is missing trip_requirements.")
-        requirements = {
-            **requirements,
-            **{key: value for key, value in updated.items() if value is not None},
+    agent_results = state.get("agent_results") or {}
+
+    def failed(error: str) -> dict[str, Any]:
+        result = {
+            "status": "failed",
+            "error": error,
+        }
+        return {
+            "trip_requirements": requirements,
+            "missing_information": _missing_requirements(requirements),
+            "requires_user_input": False,
+            "response": f"I couldn't collect the trip requirements: {error}",
+            "agent_results": {
+                **agent_results,
+                "collector": result,
+            },
         }
 
-    missing = _missing_requirements(requirements)
+    if groq_client is None:
+        return failed("A Groq client was not provided.")
 
+    try:
+        if latest_message:
+            extracted = _ask_json(
+                COLLECTOR_SYSTEM_PROMPT,
+                json.dumps(
+                    {"existing_requirements": requirements, "latest_user_message": latest_message},
+                    ensure_ascii=False,
+                ),
+                groq_client,
+            )
+            updated = extracted.get("trip_requirements")
+            if not isinstance(updated, dict):
+                raise ValueError("Collector response is missing trip_requirements.")
+            requirements = {
+                **requirements,
+                **{key: value for key, value in updated.items() if value is not None},
+            }
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        return failed(str(exc))
+    except Exception as exc:
+        return failed(str(exc))
+
+    missing = _missing_requirements(requirements)
     needs_input = bool(missing)
     response = (
         _clarification_message(missing)
@@ -128,13 +159,18 @@ def _planning_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         "requires_user_input": needs_input,
         "response": response,
         "agent_results": {
-            **(state.get("agent_results") or {}),
-            "planning": {
-                "status": "needs_input" if needs_input else "ready",
+            **agent_results,
+            "collector": {
+                "status": "failed" if needs_input else "success",
                 "missing_information": missing,
+                **(
+                    {"error": "Additional trip information is required."}
+                    if needs_input
+                    else {}
+                ),
             },
         },
     }
 
 
-__all__ = ["create_planning_agent"]
+__all__ = ["create_collector_agent"]
