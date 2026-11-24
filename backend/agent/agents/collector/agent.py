@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from agent.llm import ask
@@ -64,6 +65,40 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
         if value is None or value == "" or value == []:
             missing.append(field)
     return missing
+
+
+def _validate_requirements(requirements: dict[str, Any]) -> list[str]:
+    """Return deterministic validation errors for provided numeric requirements."""
+    errors: list[str] = []
+    budget = requirements.get("budget_amount")
+    if budget is not None:
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)):
+            errors.append("budget_amount must be a number")
+        elif isinstance(budget, float) and not math.isfinite(budget):
+            errors.append("budget_amount must be a finite number")
+        elif budget < 0:
+            errors.append("budget_amount cannot be negative")
+
+    travelers = requirements.get("traveler_count")
+    travelers_valid = isinstance(travelers, int) and not isinstance(travelers, bool)
+    if travelers is not None:
+        if not travelers_valid:
+            errors.append("traveler_count must be a whole number")
+        elif travelers < 1:
+            errors.append("traveler_count must be at least 1")
+
+    children = requirements.get("children_count")
+    children_valid = isinstance(children, int) and not isinstance(children, bool)
+    if children is not None:
+        if not children_valid:
+            errors.append("children_count must be a whole number")
+        elif children < 0:
+            errors.append("children_count cannot be negative")
+
+    if travelers_valid and children_valid and children > travelers:
+        errors.append("children_count cannot exceed traveler_count")
+
+    return errors
 
 
 def _clarification_message(missing: list[str]) -> str:
@@ -143,11 +178,22 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         return failed(str(exc))
 
     missing = _missing_requirements(requirements)
-    needs_input = bool(missing)
-    response = None
-    if needs_input :
-        response =  _clarification_message(missing)
-        
+    validation_errors = _validate_requirements(requirements)
+    needs_input = bool(missing or validation_errors)
+    responses: list[str] = []
+    if validation_errors:
+        responses.append(
+            "Please correct these trip details: " + "; ".join(validation_errors) + "."
+        )
+    if missing:
+        responses.append(_clarification_message(missing))
+    response = " ".join(responses) if responses else None
+    result_errors: list[str] = []
+    if missing:
+        result_errors.append(f"Additional trip information is required: {missing}.")
+    if validation_errors:
+        result_errors.append(f"Invalid trip information: {validation_errors}.")
+
     return {
         "trip_requirements": requirements,
         "missing_information": missing,
@@ -156,11 +202,7 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         "agent_results": {
             "collector": {
                 "status": "failed" if needs_input else "success",
-                **(
-                    {"error": f"Additional trip information is required: {missing}."}
-                    if needs_input
-                    else {}
-                ),
+                **({"error": " ".join(result_errors)} if needs_input else {}),
             },
         },
     }

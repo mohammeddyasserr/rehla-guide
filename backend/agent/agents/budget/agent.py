@@ -31,25 +31,6 @@ def budget_agent(state):
             }
         }
 
-    # 2. Validate requirements
-    if any(value is None for value in [
-        budget,
-        currency,
-        travelers_count,
-        children_count,
-        nationality
-    ]):
-        return failed("Missing budget requirements.")
-
-    if budget < 0 or travelers_count < 1:
-        return failed("Invalid budget or travelers count.")
-
-    if children_count < 0 or children_count > travelers_count:
-        return failed("Invalid children count.")
-
-    if not selected_places:
-        return failed("No selected places found.")
-
     try:
         # 3. Fetch places from database
         places = get_selected_places(selected_places)
