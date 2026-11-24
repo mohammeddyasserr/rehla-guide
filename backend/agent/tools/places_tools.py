@@ -110,14 +110,10 @@ def search_places(
     category: Optional[str] = None,
     day: Optional[str] = None,
     open_at: Optional[str] = None,
-    limit: int = 10,
 ):
     db = SessionLocal()
 
     try:
-        if limit < 1:
-            raise ValueError("limit must be at least 1.")
-
         # Validate requested time
         if open_at:
             if not day:
@@ -222,7 +218,7 @@ def search_places(
                 "opening_hours": place.opening_hours,
             })
 
-        return results[:limit]
+        return results
 
     finally:
         db.close()
