@@ -22,6 +22,8 @@ class RehlaState(TypedDict, total=False):
     # Places
     selected_places: list[dict]
 
+    
+
     # Itinerary
     itinerary: dict
 
@@ -45,3 +47,8 @@ class RehlaState(TypedDict, total=False):
 
     # Final Response
     response: str
+
+    # RAG
+    rag_answer: list[dict[str, Any]]
+
+

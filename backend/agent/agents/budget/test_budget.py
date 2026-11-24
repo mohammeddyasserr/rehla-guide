@@ -20,7 +20,7 @@ from agent.agents.budget.agent import budget_agent
 # Edit this state to test different scenarios.
 test_state = {
     "trip_requirements": {
-        "budget": 10,
+        "budget": 110,
         "currency": "USD",
         "travelers_count": 2,
         "children_count": 0,

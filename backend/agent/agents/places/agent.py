@@ -60,13 +60,13 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
             "agent_results": {
                 **(state.get("agent_results") or {}),
                 "places": {
-                    "status": "needs_input",
+                    "status": "failed",
                     "response": "Please specify the destination city first.",
                 },
             }
         }
 
-    selected_places = []
+    selected_places = state.get("selected_places") or []
     clarification_requests = []
     selected_ids = set()
 
@@ -114,7 +114,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
             "agent_results": {
                 **(state.get("agent_results") or {}),
                 "places": {
-                    "status": "needs_clarification",
+                    "status": "failed",
                     "clarification_requests": clarification_requests,
                 },
             },
@@ -138,11 +138,11 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
 
     # 4. Return selected place IDs and priorities.
     return {
+        "selected_places": selected_places,
         "agent_results": {
             **(state.get("agent_results") or {}),
             "places": {
-                "status": "completed",
-                "selected_places": selected_places,
+                "status": "success",
                 "total_places": len(selected_places),
             },
         },
