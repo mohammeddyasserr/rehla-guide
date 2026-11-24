@@ -341,7 +341,7 @@ def optimize_places(
     places: list[dict],
     budget: Decimal,
     currency: str
-) -> dict:
+) -> tuple[bool, str | None, dict]:
 
     must_visit = [
         p for p in places
@@ -390,7 +390,7 @@ def optimize_places(
         Decimal("0")
     )
 
-    return {
+    summary = {
         "total_budget": float(budget),
         "currency": currency,
 
@@ -407,16 +407,21 @@ def optimize_places(
             "over_budget"
             if total_cost > budget
             else "within_budget"
-        ),
-
-        "requires_user_decision": requires_user_decision,
-
-        "decision_message": (
-            f"Your must-visit places exceed your budget by "
-            f"{float(total_cost - budget)} {currency}. "
-            "Would you like to keep these places, increase "
-            "your budget, or modify the places you want to visit?"
-            if requires_user_decision
-            else None
         )
     }
+
+    decision_message = None
+    if requires_user_decision:
+        places_costs = "\n".join(
+            f"- {place['place_name']}: {place['total_cost']} {currency}"
+            for place in must_visit
+        )
+        decision_message = (
+            f"Your must-visit places exceed your budget by "
+            f"{float(total_cost - budget)} {currency}:\n"
+            f"{places_costs}\n\n"
+            "Would you like to keep these places and increase your budget, "
+            "or remove or replace any one of them?"
+        )
+
+    return requires_user_decision, decision_message, summary
