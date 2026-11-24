@@ -9,8 +9,6 @@ from agent.tools.budget import (
 
 
 def budget_agent(state):
-    agent_results = state.get("agent_results") or {}
-
     # 1. Get requirements from state
     selected_places = state.get("selected_places", [])
 
@@ -29,7 +27,6 @@ def budget_agent(state):
         }
         return {
             "agent_results": {
-                **agent_results,
                 "budget": budget_result
             }
         }
@@ -95,7 +92,6 @@ def budget_agent(state):
         return {
             "budget_summary": budget_summary,
             "agent_results": {
-                **agent_results,
                 "budget": {
                     "status": "success",
                 }

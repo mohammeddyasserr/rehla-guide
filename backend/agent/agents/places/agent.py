@@ -58,7 +58,6 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     if not city:
         return {
             "agent_results": {
-                **(state.get("agent_results") or {}),
                 "places": {
                     "status": "failed",
                     "response": "Please specify the destination city first.",
@@ -112,7 +111,6 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
         return {
             "selected_places": selected_places,
             "agent_results": {
-                **(state.get("agent_results") or {}),
                 "places": {
                     "status": "failed",
                     "clarification_requests": clarification_requests,
@@ -140,7 +138,6 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     return {
         "selected_places": selected_places,
         "agent_results": {
-            **(state.get("agent_results") or {}),
             "places": {
                 "status": "success",
                 "total_places": len(selected_places),

@@ -103,8 +103,6 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
     messages = state.get("messages", [])
     latest_message = _message_text(messages)
     requirements = state.get("trip_requirements") or {}
-    agent_results = state.get("agent_results") or {}
-
     def failed(error: str) -> dict[str, Any]:
         result = {
             "status": "failed",
@@ -116,7 +114,6 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
             "requires_user_input": False,
             "response": f"I couldn't collect the trip requirements: {error}",
             "agent_results": {
-                **agent_results,
                 "collector": result,
             },
         }
@@ -159,7 +156,6 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         "requires_user_input": needs_input,
         "response": response,
         "agent_results": {
-            **agent_results,
             "collector": {
                 "status": "failed" if needs_input else "success",
                 "missing_information": missing,

@@ -76,7 +76,6 @@ def rag_agent(state, groq_client=None):
     if not messages:
         return {
             "agent_results": {
-                **(state.get("agent_results") or {}),
                 "rag": {
                     "status": "failed",
                     "error": "No conversation messages found.",
@@ -88,7 +87,6 @@ def rag_agent(state, groq_client=None):
     if groq_client is None:
         return {
             "agent_results": {
-                **(state.get("agent_results") or {}),
                 "rag": {
                     "status": "failed",
                     "error": "A Groq client was not provided.",
@@ -131,19 +129,11 @@ def rag_agent(state, groq_client=None):
     )
 
     return {
-        "rag_answer": [
-            *(
-                [state.get("rag_answer")]
-                if isinstance(state.get("rag_answer"), dict)
-                else (state.get("rag_answer") or [])
-            ),
-            {
+        "rag_answer": [{
                 "original_question": latest_text,
                 "answer": answer,
-            },
-        ],
+            }],
         "agent_results": {
-            **(state.get("agent_results") or {}),
             "rag": {
                 "status": "success",
             }

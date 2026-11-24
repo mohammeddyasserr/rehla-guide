@@ -318,16 +318,16 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
     budget_summary = state.get("budget_summary") or {}
     if budget_summary.get("status") == "failed":
         message = budget_summary.get("error") or "The budget plan is unavailable."
-        return {"requires_user_input": True, "response": message, "agent_results": {**(state.get("agent_results") or {}), "scheduler": {"status": "needs_budget"}}}
+        return {"requires_user_input": True, "response": message, "agent_results": {"scheduler": {"status": "needs_budget"}}}
 
     included = budget_summary.get("included_places") or []
     if not included:
-        return {"requires_user_input": True, "response": "I need budget-approved places before I can create the schedule.", "agent_results": {**(state.get("agent_results") or {}), "scheduler": {"status": "needs_places"}}}
+        return {"requires_user_input": True, "response": "I need budget-approved places before I can create the schedule.", "agent_results": {"scheduler": {"status": "needs_places"}}}
 
     requirements = state.get("trip_requirements") or {}
     hotel = _resolve_hotel(requirements, state)
     if hotel is None:
-        return {"requires_user_input": True, "response": "I need an accommodation location or starting point with coordinates before I can create the schedule.", "agent_results": {**(state.get("agent_results") or {}), "scheduler": {"status": "needs_starting_point"}}}
+        return {"requires_user_input": True, "response": "I need an accommodation location or starting point with coordinates before I can create the schedule.", "agent_results": {"scheduler": {"status": "needs_starting_point"}}}
 
     num_days, start_date = _trip_dates(requirements)
     selected_places = [
@@ -342,7 +342,7 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
     try:
         schedule = solve_from_database(hotel=hotel, selected_places=selected_places, num_days=num_days, start_date=start_date)
     except (ValueError, RuntimeError) as exc:
-        return {"requires_user_input": False, "errors": [*(state.get("errors") or []), {"agent": "scheduler", "message": str(exc)}], "response": f"I couldn't create the schedule: {exc}", "agent_results": {**(state.get("agent_results") or {}), "scheduler": {"status": "error", "message": str(exc)}}}
+        return {"requires_user_input": False, "errors": [*(state.get("errors") or []), {"agent": "scheduler", "message": str(exc)}], "response": f"I couldn't create the schedule: {exc}", "agent_results": {"scheduler": {"status": "error", "message": str(exc)}}}
 
     plan = {
         "hotel": {"latitude": hotel[0], "longitude": hotel[1]},
@@ -364,7 +364,6 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
         dropped_ids = ", ".join(schedule.dropped)
         return {
             "agent_results": {
-                **(state.get("agent_results") or {}),
                 "scheduler": {
                     "status": "failed",
                     "error": f"Dropped place IDs: {dropped_ids}, they must be removed from the place list and put alternatives for the schedule to be created.",
@@ -374,7 +373,7 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "trip_plan": plan,
-        "agent_results": {**(state.get("agent_results") or {}), "scheduler": {"status": "success"}},
+        "agent_results": {"scheduler": {"status": "success"}},
     }
 
 

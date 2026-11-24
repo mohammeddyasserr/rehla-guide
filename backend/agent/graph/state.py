@@ -1,8 +1,14 @@
 # graph/state.py
 
+from operator import add, or_
 from typing import Any, TypedDict, Annotated
 from langgraph.graph.message import add_messages
 
+
+
+class Feedback(TypedDict):
+    destination: str
+    error: str
 
 class RehlaState(TypedDict, total=False):
 
@@ -22,10 +28,8 @@ class RehlaState(TypedDict, total=False):
     # Places
     selected_places: list[dict]
 
-    
-
-    # Itinerary
-    itinerary: dict
+    #trip plan
+    trip_plan: dict[str, Any]
 
     # Route
     starting_point: str | dict[str, Any]
@@ -34,20 +38,23 @@ class RehlaState(TypedDict, total=False):
     # Budget
     budget_summary: dict
 
-    # Workflow
-    workflow_type: str
-    current_task: str
-    pending_tasks: list[str]
-    completed_tasks: list[str]
+    # RAG
+    rag_answer: Annotated[list[dict[str, Any]], add]
+
+    # # Workflow
+    # workflow_type: str
+    # current_task: str
+    # pending_tasks: list[str]
+    # completed_tasks: list[str]
 
     # Agent Results
-    agent_results: dict[str, Any]
+    agent_results: Annotated[dict[str, Any], or_]
 
-    # Errors
-    errors: list[dict]
+    feedback: Annotated[list[Feedback], add]
+    
+    # # Errors
+    # errors: list[dict]
 
-    # Final Response
-    response: str
+    # # Final Response
+    # response: str
 
-    # RAG
-    rag_answer: list[dict[str, Any]]
