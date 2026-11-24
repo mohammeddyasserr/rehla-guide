@@ -7,7 +7,7 @@ import os
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 DEFAULT_OSRM_URL = "https://router.project-osrm.org"
@@ -224,4 +224,54 @@ def order_places_by_road_distance(
     }
 
 
-__all__ = ["order_places_by_road_distance"]
+def geocode_location(location: str, context: str | None = None) -> dict[str, Any]:
+    """Resolve a free-text location to coordinates using Nominatim."""
+    query = location.strip()
+    if context and context.strip():
+        query = f"{query}, {context.strip()}"
+    if not query:
+        raise ValueError("Starting point cannot be empty.")
+
+    params = urlencode({"q": query, "format": "json", "limit": 1, "addressdetails": 1})
+    url = f"https://nominatim.openstreetmap.org/search?{params}"
+
+    request = Request(
+        url,
+        headers={
+            "User-Agent": "RehlaGuide/1.0 (trip itinerary scheduler)",
+            "Accept-Language": "ar,en",
+        },
+    )
+
+    try:
+        with urlopen(request, timeout=15) as response:
+            results = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise RuntimeError(f"Geocoding returned HTTP {exc.code}.") from exc
+    except URLError as exc:
+        raise RuntimeError(f"Could not reach the geocoding service: {exc.reason}") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Geocoding returned invalid JSON.") from exc
+
+    if not isinstance(results, list) or not results:
+        raise ValueError(f"I couldn't find coordinates for '{location.strip()}'.")
+
+    result = results[0]
+    try:
+        latitude = float(result["lat"])
+        longitude = float(result["lon"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("Geocoding returned invalid coordinates.") from exc
+
+    if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+        raise RuntimeError("Geocoding returned coordinates outside valid ranges.")
+
+    return {
+        "name": location.strip(),
+        "display_name": result.get("display_name"),
+        "latitude": latitude,
+        "longitude": longitude,
+    }
+
+
+__all__ = ["order_places_by_road_distance", "geocode_location"]

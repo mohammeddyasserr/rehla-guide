@@ -8,7 +8,7 @@ from typing import Iterable, Any
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from agent.tools.maps_tools import _get_road_matrix
-from agent.tools.places_tools import get_place_by_id, search_places
+from agent.tools.places_tools import get_place_by_id
 
 @dataclass
 class Place:
@@ -267,30 +267,17 @@ def solve_from_database(
 
 
 def _resolve_hotel(requirements: dict[str, Any], state: dict[str, Any]) -> tuple[float, float] | None:
-    candidates = [
-        requirements.get("accommodation_location"),
-        requirements.get("starting_point"),
-        state.get("starting_point"),
-    ]
-    for candidate in candidates:
-        if isinstance(candidate, dict):
-            lat, lng = candidate.get("latitude"), candidate.get("longitude")
-            if lat is not None and lng is not None:
-                try:
-                    return float(lat), float(lng)
-                except (TypeError, ValueError):
-                    pass
-            place_id = candidate.get("id")
-            if place_id:
-                record = get_place_by_id(str(place_id))
-                if record:
-                    return float(record["latitude"]), float(record["longitude"])
-        elif isinstance(candidate, str) and candidate.strip():
-            matches = search_places(name=candidate.strip(), limit=10)
-            for match in matches:
-                if str(match.get("name", "")).casefold() == candidate.strip().casefold():
-                    return float(match["latitude"]), float(match["longitude"])
-    return None
+    starting_point = requirements.get("starting_point")
+    if not isinstance(starting_point, dict):
+        return None
+
+    try:
+        latitude = float(starting_point["latitude"])
+        longitude = float(starting_point["longitude"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    return latitude, longitude
 
 
 def _trip_dates(requirements: dict[str, Any]) -> tuple[int, date]:

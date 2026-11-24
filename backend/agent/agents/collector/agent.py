@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 from agent.llm import ask
+from agent.tools.maps_tools import geocode_location
 
 from agent.agents.collector.prompts import COLLECTOR_SYSTEM_PROMPT
 
@@ -178,6 +179,29 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         return failed(str(exc))
     except Exception as exc:
         return failed(str(exc))
+
+    starting_point = requirements.get("starting_point")
+    if isinstance(starting_point, str) and starting_point.strip():
+        try:
+            resolved = geocode_location(
+                starting_point.strip(),
+                context=requirements.get("destination"),
+            )
+            requirements["starting_point"] = resolved
+        except (ValueError, RuntimeError) as exc:
+            missing = _missing_requirements(requirements)
+            return {
+                "trip_requirements": requirements,
+                "missing_information": missing,
+                "requires_user_input": True,
+                "response": str(exc) + " Please provide a clearer starting address or place name.",
+                "agent_results": {
+                    "collector": {
+                        "status": "failed",
+                        "error": str(exc),
+                    }
+                },
+            }
 
     missing = _missing_requirements(requirements)
     validation_errors = _validate_requirements(requirements)
