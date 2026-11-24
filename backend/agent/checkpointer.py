@@ -1,18 +1,4 @@
-"""Supabase PostgreSQL checkpointer for Rehla Guide's LangGraph.
-
-Supabase provides a managed PostgreSQL database, so LangGraph checkpoints
-are stored directly in that database using PostgresSaver.
-
-Configuration:
-    SUPABASE_DB_URL=postgresql://...
-
-Use the connection string copied from:
-    Supabase Dashboard -> Connect -> Connection string
-
-For a long-running Python agent service, prefer the Direct connection or
-Session pooler connection string. Keep this checkpointer context open for
-the lifetime of the compiled graph/application.
-"""
+"""Supabase PostgreSQL checkpointer for Rehla Guide's LangGraph."""
 
 from __future__ import annotations
 
@@ -26,18 +12,24 @@ logger = logging.getLogger(__name__)
 
 def _get_database_url() -> str:
     """Get and validate the Supabase PostgreSQL connection string."""
-    database_url = os.getenv("SUPABASE_URL")
+    database_url = os.getenv("DATABASE_URL")
 
     if not database_url:
         raise RuntimeError(
-            "SUPABASE_URL is not configured. Add the PostgreSQL "
-            "connection string from your Supabase project to the agent "
-            "service environment."
+            "DATABASE_URL is not configured. Add the PostgreSQL "
+            "connection string from your Supabase project."
         )
+
+    # Convert SQLAlchemy-style URL to psycopg-compatible URL.
+    database_url = database_url.replace(
+        "postgresql+psycopg2://", "postgresql://", 1
+    ).replace(
+        "postgresql+psycopg://", "postgresql://", 1
+    )
 
     if not database_url.startswith(("postgresql://", "postgres://")):
         raise ValueError(
-            "SUPABASE_URL must be a PostgreSQL connection string."
+            "DATABASE_URL must be a PostgreSQL connection string."
         )
 
     return database_url
@@ -45,24 +37,8 @@ def _get_database_url() -> str:
 
 @contextmanager
 def get_checkpointer() -> Iterator[object]:
-    """Create, initialize, and yield the Supabase-backed checkpointer.
+    """Create, initialize, and yield the Supabase-backed checkpointer."""
 
-    Example:
-        with get_checkpointer() as checkpointer:
-            graph = builder.compile(checkpointer=checkpointer)
-            result = graph.invoke(
-                input_data,
-                config={
-                    "configurable": {
-                        "thread_id": conversation_id,
-                    }
-                },
-            )
-
-    Important:
-        The context must remain open while the graph is being used because
-        PostgresSaver owns a live PostgreSQL connection.
-    """
     database_url = _get_database_url()
 
     try:
@@ -77,17 +53,16 @@ def get_checkpointer() -> Iterator[object]:
 
     try:
         with PostgresSaver.from_conn_string(database_url) as checkpointer:
-            # Creates the checkpoint tables and applies pending migrations.
-            # Safe to call during application startup.
             checkpointer.setup()
 
             logger.info("Supabase PostgreSQL checkpointer is ready.")
+
             yield checkpointer
 
     except Exception:
-        # Log the failure for operators, but do not expose the connection
-        # string or database credentials in logs or user-facing errors.
-        logger.exception("Failed while initializing or using the checkpointer.")
+        logger.exception(
+            "Failed while initializing or using the checkpointer."
+        )
         raise
 
 

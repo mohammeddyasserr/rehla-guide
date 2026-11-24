@@ -1,12 +1,11 @@
 from langgraph.graph import StateGraph, START, END
 
-from graph.state import RehlaState
-from checkpointer import get_checkpointer
-from agents.collector.agent import _collector_agent
-from agents.places.agent import places_agent
-from agents.budget.agent import budget_agent
-from agents.scheduler.agent import scheduler_agent
-from agents.validation.agent import validation_agent
+from .state import RehlaState
+from ..agents.collector.agent import create_collector_agent
+from ..agents.places.agent import places_agent
+from ..agents.budget.agent import budget_agent
+from ..agents.scheduler.agent import scheduler_agent
+from ..agents.validation.agent import validation_agent
 
 def route_after_collector(state: RehlaState) -> str:
     if state.get("requires_user_input"):
@@ -30,12 +29,19 @@ def route_after_scheduler(state: RehlaState) -> str:
         return "budget"
     return "validation"
 
-def build_graph():
+def route_after_validation(state: RehlaState) -> str:
+    if state.get("requires_user_input"):
+        return "end"
+    if state.get("retry_scheduler"):
+        return "scheduler"
+    return "end"
+
+def build_graph(groq_client=None):
 
     builder = StateGraph(RehlaState)
 
     # Register Nodes
-    builder.add_node("collector", _collector_agent)
+    builder.add_node("collector", create_collector_agent(groq_client))
     builder.add_node("places", places_agent)
     builder.add_node("budget", budget_agent)
     builder.add_node("scheduler", scheduler_agent)
@@ -52,13 +58,17 @@ def build_graph():
         "budget": "budget",
         "validation": "validation",
     })
+    builder.add_conditional_edges("validation", route_after_validation, {
+        "end": END,
+        "scheduler": "scheduler",
+    })
 
     return builder
 
 
-def create_graph(checkpointer):
+def create_graph(checkpointer, groq_client=None):
 
-    builder = build_graph()
+    builder = build_graph(groq_client)
 
     graph = builder.compile(
         checkpointer=checkpointer

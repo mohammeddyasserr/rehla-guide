@@ -11,6 +11,26 @@ from agent.tools.maps_tools import geocode_location
 
 from agent.agents.collector.prompts import COLLECTOR_SYSTEM_PROMPT
 
+from pydantic import BaseModel
+
+
+class TripRequirements(BaseModel):
+    destination: str | None = None
+    start_date: str | None = None
+    duration_days: int | None = None
+    traveler_count: int | None = None
+    children_count: int | None = None
+    interests: list[str] | None = None
+    must_visit_places: list[str] | None = None
+    budget_amount: float | None = None
+    budget_currency: str | None = None
+    starting_point: str | None = None
+    nationality: str | None = None
+
+
+class CollectorResponse(BaseModel):
+    trip_requirements: TripRequirements
+
 
 def _message_text(messages: list[Any]) -> str:
     """Return the latest user message from LangChain or API-style messages."""
@@ -28,19 +48,15 @@ def _message_text(messages: list[Any]) -> str:
     return ""
 
 
-def _ask_json(system_prompt: str, user_message: str, groq_client: Any) -> dict[str, Any]:
-    content = ask(
+def _ask_json(system_prompt: str, user_message: str, groq_client: Any) -> CollectorResponse:
+    return ask(
         system_prompt,
         user_message,
         max_tokens=700,
         groq_client=groq_client,
+        structured_output=True,
+        response_model=CollectorResponse,
     )
-    if not content:
-        raise ValueError("The Collector Agent returned an empty response.")
-    parsed = json.loads(content)
-    if not isinstance(parsed, dict):
-        raise ValueError("The Collector Agent response must be a JSON object.")
-    return parsed
 
 
 def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
@@ -51,9 +67,9 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
     if not requirements.get("starting_point"):
         missing.append("starting_point")
     if not requirements.get("duration_days") :
-        missing.append("trip_duration")
+        missing.append("duration_days")
     if not requirements.get("start_date"):
-        missing.append("trip_start_date")
+        missing.append("start_date")
 
     for field in (
         "traveler_count",
@@ -149,7 +165,8 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         return {
             "trip_requirements": requirements,
             "missing_information": _missing_requirements(requirements),
-            "requires_user_input": False,
+            "requires_user_input": True,
+            "response": f"I couldn't process those trip details. Please try sending them again.{error}",
             "agent_results": {
                 "collector": result,
             },
@@ -168,12 +185,10 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
                 ),
                 groq_client,
             )
-            updated = extracted.get("trip_requirements")
-            if not isinstance(updated, dict):
-                raise ValueError("Collector response is missing trip_requirements.")
+            updated = extracted.trip_requirements.model_dump(exclude_none=True)
             requirements = {
                 **requirements,
-                **{key: value for key, value in updated.items() if value is not None},
+                **updated,
             }
     except (json.JSONDecodeError, ValueError, TypeError) as exc:
         return failed(str(exc))

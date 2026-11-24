@@ -1,0 +1,130 @@
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from database import get_db
+from models.chat import ChatMessage, ChatThread
+
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/chats", tags=["chats"])
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=10000)
+    chat_id: UUID | None = None
+
+
+class ChatResponse(BaseModel):
+    chat_id: UUID
+    message: str
+    requires_user_input: bool
+    trip_plan: dict | None = None
+
+
+class ChatMessageResponse(BaseModel):
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+def _next_message_timestamp(db: Session, thread_id: UUID) -> datetime:
+    latest = (
+        db.query(func.max(ChatMessage.created_at))
+        .filter(ChatMessage.thread_id == thread_id)
+        .scalar()
+    )
+    timestamp = datetime.now(timezone.utc)
+    if latest is not None:
+        if latest.tzinfo is None:
+            latest = latest.replace(tzinfo=timezone.utc)
+        timestamp = max(timestamp, latest + timedelta(microseconds=1))
+    return timestamp
+
+
+@router.post("", response_model=ChatResponse)
+def send_message(
+    payload: ChatRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> ChatResponse:
+    thread_id = payload.chat_id or uuid4()
+    thread = db.get(ChatThread, thread_id)
+
+    if payload.chat_id and thread is None:
+        raise HTTPException(status_code=404, detail="Chat was not found.")
+
+    if thread is None:
+        thread = ChatThread(thread_id=thread_id)
+        db.add(thread)
+        db.flush()
+
+    thread.updated_at = datetime.now(timezone.utc)
+    db.add(
+        ChatMessage(
+            thread_id=thread_id,
+            role="user",
+            content=payload.message,
+            created_at=_next_message_timestamp(db, thread_id),
+        )
+    )
+    db.commit()
+
+    try:
+        result = request.app.state.chat_graph.invoke(
+            {"messages": [{"role": "user", "content": payload.message}]},
+            config={"configurable": {"thread_id": str(thread_id)}},
+        )
+    except Exception as exc:
+        logger.exception("Chat graph invocation failed for thread %s", thread_id)
+        raise HTTPException(
+            status_code=502,
+            detail="The trip assistant could not process this message.",
+        ) from exc
+
+    assistant_message = result.get("response") or "Your trip plan is ready."
+    db.add(
+        ChatMessage(
+            thread_id=thread_id,
+            role="assistant",
+            content=assistant_message,
+            created_at=_next_message_timestamp(db, thread_id),
+        )
+    )
+    db.commit()
+
+    return ChatResponse(
+        chat_id=thread_id,
+        message=assistant_message,
+        requires_user_input=bool(result.get("requires_user_input")),
+        trip_plan=result.get("trip_plan"),
+    )
+
+
+@router.get("/{chat_id}/messages", response_model=list[ChatMessageResponse])
+def get_chat_messages(
+    chat_id: UUID,
+    db: Session = Depends(get_db),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[ChatMessageResponse]:
+    if db.get(ChatThread, chat_id) is None:
+        raise HTTPException(status_code=404, detail="Chat was not found.")
+
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.thread_id == chat_id)
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        .limit(limit)
+        .all()
+    )
+    messages.reverse()
+    return [ChatMessageResponse.model_validate(message) for message in messages]

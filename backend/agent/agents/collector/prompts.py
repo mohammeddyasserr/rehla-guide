@@ -18,7 +18,8 @@ If the user does not mention specific places, return an empty list.
 For `children_count`, extract the number of children traveling
 with the user. If no children are mentioned, use null.
 
-For `nationality`, extract the travelers' nationality write Egyptian or foreign only.
+For `nationality`, extract the travelers' nationality and write either
+`egyptian` or `foreigner` only (lowercase).
 
 For `starting_point`, extract the location where the user
 wants to start the trip from.

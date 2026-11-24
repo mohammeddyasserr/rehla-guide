@@ -182,6 +182,27 @@ def get_selected_places(selected_places: list[dict]) -> list[dict]:
         db.close()
 
 
+_NATIONALITY_ALIASES = {
+    "egyptian": "egyptian",
+    "egypt": "egyptian",
+    "local": "egyptian",
+    "resident": "egyptian",
+    "foreigner": "foreigner",
+    "foreign": "foreigner",
+    "tourist": "foreigner",
+    "non-egyptian": "foreigner",
+    "non egyptian": "foreigner",
+}
+
+
+def normalize_nationality(value: str | None) -> str | None:
+    """Map free-text nationality values onto the ticket-price keys."""
+    if not value:
+        return None
+    key = " ".join(str(value).strip().casefold().split())
+    return _NATIONALITY_ALIASES.get(key, key)
+
+
 def calculate_place_cost(
     place: dict,
     travelers_count: int,
@@ -205,17 +226,27 @@ def calculate_place_cost(
 
     ticket_prices = place.get("ticket_price") or {}
 
-    adult_key = f"{nationality}_adult"
-    child_key = f"{nationality}_child"
+    nationality_key = normalize_nationality(nationality)
+    if nationality_key is None:
+        raise ValueError("Nationality is required")
+
+    adult_key = f"{nationality_key}_adult"
+    child_key = f"{nationality_key}_child"
 
     adult_ticket = ticket_prices.get(adult_key)
     child_ticket = ticket_prices.get(child_key)
 
     if adults_count > 0 and not adult_ticket:
-        raise ValueError(f"Missing adult price for {place['name']}")
+        raise ValueError(
+            f"Missing adult price for {place['name']} "
+            f"(nationality: {nationality_key})"
+        )
 
     if children_count > 0 and not child_ticket:
-        raise ValueError(f"Missing child price for {place['name']}")
+        raise ValueError(
+            f"Missing child price for {place['name']} "
+            f"(nationality: {nationality_key})"
+        )
 
     def convert_ticket(ticket: dict | None) -> Decimal:
 

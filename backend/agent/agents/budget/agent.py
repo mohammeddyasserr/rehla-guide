@@ -26,6 +26,9 @@ def budget_agent(state):
             "error": error
         }
         return {
+            "budget_summary": budget_result,
+            "requires_user_input": True,
+            "response": f"I couldn't prepare the budget: {error}",
             "agent_results": {
                 "budget": budget_result
             }
@@ -36,8 +39,16 @@ def budget_agent(state):
         # Fetch places from database
         places = get_selected_places(selected_places)
 
+        if not selected_places:
+            return failed(
+                "No places were selected for this trip. "
+                "Please check the destination, interests, and must-visit places."
+            )
+
         if not places:
-            return failed("No active selected places found.")
+            return failed(
+                "None of the selected places are available in the database."
+            )
 
         # Calculate ticket costs
         calculated_places = []

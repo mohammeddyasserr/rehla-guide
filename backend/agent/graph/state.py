@@ -17,6 +17,7 @@ class RehlaState(TypedDict, total=False):
     thread_id: str
     trip_id: str
     requires_user_input: bool
+    response: str | None
 
     # Conversation
     messages: Annotated[list, add_messages]
@@ -32,6 +33,10 @@ class RehlaState(TypedDict, total=False):
     trip_plan: dict[str, Any]
     plan_valid: bool
     validation_errors: list[str]
+    validation_retries: int
+    retry_scheduler: bool
+    retry_budget: bool
+    errors: list[dict[str, Any]]
 
     # Route
     # starting_point: str | dict[str, Any]
@@ -58,6 +63,4 @@ class RehlaState(TypedDict, total=False):
     # # Errors
     # errors: list[dict]
 
-    # # Final Response
-    # response: str
 
