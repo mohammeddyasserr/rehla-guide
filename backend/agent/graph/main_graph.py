@@ -10,7 +10,7 @@ def build_graph():
 
     # Register Nodes
     builder.add_node("orchestrator", orchestrator_agent)
-    builder.add_node("planning", planning_agent)
+    builder.add_node("planning", collector_agent)
     builder.add_node("places", places_agent)
     builder.add_node("itinerary", itinerary_agent)
 

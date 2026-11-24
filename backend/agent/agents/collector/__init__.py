@@ -1,5 +1,5 @@
-"""Trip requirements planning agent."""
+"""Trip requirements collector agent."""
 
-from .agent import create_planning_agent
+from .agent import create_collector_agent
 
-__all__ = ["create_planning_agent"]
+__all__ = ["create_collector_agent"]
