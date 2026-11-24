@@ -361,18 +361,95 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
     }
 
     if schedule.dropped:
-        dropped_ids = ", ".join(schedule.dropped)
+        dropped_ids = set(schedule.dropped)
+        must_visit = {
+            str(place.get("place_id") or place.get("id"))
+            for place in included
+            if place.get("priority", "must_visit") in ("must_visit", 3)
+        }
+        dropped_must_visit = dropped_ids & must_visit
+
+        if dropped_must_visit:
+            place_names = {
+                str(place.get("place_id") or place.get("id")): place.get("place_name") or place.get("name")
+                for place in included
+            }
+            names = ", ".join(
+                str(place_names.get(place_id) or place_id)
+                for place_id in schedule.dropped
+                if place_id in dropped_must_visit
+            )
+            return {
+                "requires_user_input": True,
+                "retry_budget": False,
+                "budget_retries": 0,
+
+                "response": (
+                    f"I couldn't fit these places into the schedule: {names}. "
+                    "Please remove or reconsider one or more must-visit places, or adjust the trip dates."
+                ),
+                "agent_results": {
+                    "scheduler": {
+                        "status": "failed",
+                        "dropped_place_ids": list(dropped_must_visit),
+                    },
+                },
+            }
+        dropped_optional = dropped_ids - must_visit
+        budget_retries = max(0, int(state.get("budget_retries") or 0))
+        if budget_retries >= 2:
+            trip_place_ids = {
+                str(stop.get("place_id"))
+                for day in plan["days"]
+                for stop in day["stops"]
+                if stop.get("place_id")
+            }
+            trip_selected_places = [
+                {
+                    "id": place.get("place_id") or place.get("id"),
+                    "priority": place.get("priority", "must_visit"),
+                    "visit_min": place.get("visit_min", place.get("duration_minutes", 90)),
+                }
+                for place in included
+                if str(place.get("place_id") or place.get("id")) in trip_place_ids
+            ]
+            return {
+                "selected_places": trip_selected_places,
+                "requires_user_input": False,
+                "retry_budget": True,
+                "budget_retries": budget_retries + 1,
+                "agent_results": {
+                    "scheduler": {
+                        "status": "failed",
+                        "dropped_place_ids": list(dropped_optional),
+                    },
+                },
+            }
+
+        remaining_selected_places = [
+            place
+            for place in (state.get("selected_places") or [])
+            if str(place.get("id") or place.get("place_id") or "") not in dropped_optional
+        ]
         return {
+            "selected_places": remaining_selected_places,
+            "requires_user_input": False,
+            "retry_budget": True,
+            "budget_retries": budget_retries + 1,
             "agent_results": {
                 "scheduler": {
                     "status": "failed",
-                    "error": f"Dropped place IDs: {dropped_ids}, they must be removed from the place list and put alternatives for the schedule to be created.",
+                    "dropped_place_ids": list(dropped_optional),
                 },
             },
         }
 
     return {
         "trip_plan": plan,
+        "retry_budget": False,
+        "budget_retries": 0,
+        "requires_user_input": False,
+
         "agent_results": {"scheduler": {"status": "success"}},
     }
 
