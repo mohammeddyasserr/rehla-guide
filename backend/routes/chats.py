@@ -106,7 +106,8 @@ def send_message(
         chat_id=thread_id,
         message=assistant_message,
         requires_user_input=bool(result.get("requires_user_input")),
-        trip_plan=result.get("budget_summary"),
+        trip_plan=result.get("trip_plan"),
+        budget_summary=result.get("budget_summary")
     )
 
 

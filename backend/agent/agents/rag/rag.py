@@ -70,7 +70,7 @@ def _message_text(message):
     return str(message)
 
 
-def rag_agent(state, groq_client=None):
+def rag_agent(state, groq_client=None, embedder=None):
     messages = state.get("messages", [])
 
     if not messages:
@@ -112,7 +112,7 @@ def rag_agent(state, groq_client=None):
 
     def retrieve(**kwargs):
         result = rag_tool(
-            embedder=state.get("embedder"),
+            embedder=embedder or state.get("embedder"),
             **kwargs,
         )
         retrieval_results.append(result)
@@ -140,3 +140,12 @@ def rag_agent(state, groq_client=None):
             }
         }
     }
+
+
+def create_rag_agent(groq_client=None, embedder=None):
+    def rag_agent_node(state):
+        result = rag_agent(state, groq_client=groq_client, embedder=embedder)
+        result["requires_user_input"] = False
+        return result
+
+    return rag_agent_node

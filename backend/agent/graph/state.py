@@ -50,7 +50,7 @@ class RehlaState(TypedDict, total=False):
     rag_answer: Annotated[list[dict[str, Any]], add]
 
     # # Workflow
-    # workflow_type: str
+    workflow_type: str
     # current_task: str
     # pending_tasks: list[str]
     # completed_tasks: list[str]

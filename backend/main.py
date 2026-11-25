@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
         base_url="https://api.groq.com/openai/v1",
     )
     with get_checkpointer() as checkpointer:
-        app.state.chat_graph = create_graph(checkpointer, groq_client)
+        app.state.chat_graph = create_graph(checkpointer, groq_client, app.state.global_embedder)
         yield
 
 
