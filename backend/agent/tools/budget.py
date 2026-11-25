@@ -483,8 +483,8 @@ def optimize_places(
             f"Your must-visit places exceed your budget by "
             f"{float(total_cost - budget)} {currency}:\n"
             f"{places_costs}\n\n"
-            f"Would you like to keep these places and increase your budget to {total_cost} {currency}, "
-            "or remove or replace any one of them?"
+            f"Would you like to keep these places and increase your budget to {total_cost} {currency}? "
+            "Reply 'keep' to accept, or tell me which place to remove or replace."
         )
 
     return requires_user_decision, decision_message, summary

@@ -45,6 +45,7 @@ class RehlaState(TypedDict, total=False):
     # Budget
     budget_summary: dict
     budget_retries: int
+    pending_budget_decision: dict | None
 
     # RAG
     rag_answer: Annotated[list[dict[str, Any]], add]

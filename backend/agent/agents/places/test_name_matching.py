@@ -68,6 +68,25 @@ def test_places_agent_includes_candidates_in_clarification_request():
     )
 
 
+def test_places_agent_drops_places_the_user_removed():
+    with patch("agent.agents.places.agent.get_places", return_value=PLACES):
+        result = places_agent({
+            "trip_requirements": {
+                "destination": "Cairo",
+                "must_visit_places": ["Cairo Tower"],
+                "interests": [],
+            },
+            "selected_places": [
+                {"id": "1", "priority": "must_visit"},
+                {"id": "3", "priority": "must_visit"},
+            ],
+        })
+
+    assert result["selected_places"] == [
+        {"id": "3", "priority": "must_visit"},
+    ]
+
+
 def test_places_agent_asks_for_a_corrected_name_when_there_are_no_candidates():
     with (
         patch("agent.agents.places.agent.get_places", return_value=[]),

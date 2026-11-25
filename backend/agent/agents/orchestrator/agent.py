@@ -122,22 +122,28 @@ def create_orchestrator_agent(groq_client: Any):
     def orchestrator_agent(state: dict[str, Any]) -> dict[str, Any]:
         messages = state.get("messages", [])
 
+        # Keep the last question available to the collector so short replies
+        # such as "yes", "keep", or "5" can be interpreted in context.
+        previous_response = (
+            state.get("response") if state.get("requires_user_input") else None
+        )
+
         if not _latest_user_text(messages):
             reply = _generate_response(messages, groq_client)
             if reply:
                 return {"workflow_type": "end", "requires_user_input": False, "response": reply}
-            return {"workflow_type": "plan", "requires_user_input": False, "response": None}
+            return {"workflow_type": "plan", "requires_user_input": False, "response": previous_response}
 
         if state.get("trip_requirements") and not state.get("trip_plan"):
-            return {"workflow_type": "plan", "requires_user_input": False, "response": None}
+            return {"workflow_type": "plan", "requires_user_input": False, "response": previous_response}
 
         intent = _classify(messages, groq_client)
         if intent == "end":
             reply = _generate_response(messages, groq_client)
             if reply:
                 return {"workflow_type": "end", "requires_user_input": False, "response": reply}
-            return {"workflow_type": "plan", "requires_user_input": False, "response": None}
-        return {"workflow_type": intent, "requires_user_input": False, "response": None}
+            return {"workflow_type": "plan", "requires_user_input": False, "response": previous_response}
+        return {"workflow_type": intent, "requires_user_input": False, "response": previous_response}
 
     return orchestrator_agent
 

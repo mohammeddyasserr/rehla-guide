@@ -35,6 +35,14 @@ For `nationality`, extract the travelers' nationality and write either
 For `starting_point`, extract the location where the user
 wants to start the trip from.
 
+If `previous_assistant_question` says the must-visit places exceed the
+budget and the user agrees to keep them or increase the budget, set
+`budget_amount` to the amount named in that question (for example, the
+value in "increase your budget to 80 EGP"). Keep `budget_currency`
+unchanged unless the user changes it.
+If the user asks to remove or replace a must-visit place, update
+`must_visit_places` to the remaining places.
+
 Preserve previously known values unless the user changes them.
 Use null or an empty list for unknown values; never guess dates,
 prices, or preferences.

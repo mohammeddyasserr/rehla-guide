@@ -83,8 +83,10 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     must_visit_places = requirements.get("must_visit_places") or []
     interests = requirements.get("interests") or []
 
-    # Work on a de-duplicated copy seeded from existing state so re-entering
-    # this node (e.g. after a clarification turn) never duplicates places.
+    # Rebuild the selection from the current requirements on every entry.
+    # Seeding from the previous selection kept places the user had removed
+    # (for example after answering a budget question), so it is intentionally
+    # not reused here. Duplicates are still prevented by ``selected_ids``.
     selected_places: list[dict[str, Any]] = []
     selected_ids: set[str] = set()
 
@@ -99,10 +101,6 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
             return
         selected_places.append({"id": place_id, "priority": priority})
         selected_ids.add(place_id)
-
-    for existing in state.get("selected_places") or []:
-        if existing.get("id"):
-            add_place(existing, existing.get("priority", "optional"))
 
     clarification_requests = []
     unresolved_names = set()

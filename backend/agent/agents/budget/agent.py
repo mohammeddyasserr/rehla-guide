@@ -1,11 +1,94 @@
-from decimal import Decimal
+import re
 import traceback
+from decimal import Decimal
+from typing import Any
 
 from agent.tools.budget import (
     get_selected_places,
     calculate_place_cost,
     optimize_places
 )
+
+
+_ACCEPT_PATTERN = re.compile(
+    r"\b(yes|yeah|yep|ok|okay|sure|keep|increase|accept|proceed|continue|"
+    r"agree|fine|sounds good|go ahead|go for it|let'?s do it|do it|do that|"
+    r"please do|absolutely|definitely|why not|yes please|of course|"
+    r"all right|alright)\b",
+    re.IGNORECASE,
+)
+_REJECT_PATTERN = re.compile(
+    r"\b(no|not|never|don't|do not|remove|replace|reduce|lower|cancel|"
+    r"stop|decline|without)\b",
+    re.IGNORECASE,
+)
+_REJECT_PHRASES = (
+    "same budget",
+    "without increasing",
+    "no increase",
+    "keep the same",
+    "keep it as is",
+    "leave it",
+    "as is",
+    "don't change",
+    "do not change",
+    "don't increase",
+    "do not increase",
+)
+_AR_ACCEPT = (
+    "نعم", "موافق", "احتفظ", "زيادة", "استمر", "تمام",
+    "ماشي", "اكمل", "أكمل", "وافق", "طيب",
+)
+_AR_REJECT = ("لا", "احذف", "استبدل", "قلل", "الغ", "إلغ", "توقف", "رفض")
+
+
+def _message_content(message: Any) -> str:
+    if isinstance(message, dict):
+        content = message.get("content", "")
+    else:
+        content = getattr(message, "content", "")
+    return content if isinstance(content, str) else str(content or "")
+
+
+def _latest_user_message(messages: Any) -> str:
+    for message in reversed(list(messages or [])):
+        if isinstance(message, dict):
+            role = message.get("role") or message.get("type")
+        else:
+            role = getattr(message, "type", None) or getattr(message, "role", None)
+        if str(role or "").casefold() not in ("user", "human"):
+            continue
+        content = _message_content(message).strip()
+        if content:
+            return content
+    return ""
+
+
+def _is_budget_acceptance(text: str) -> bool:
+    """Return True when the user agrees to keep must-visit places over budget."""
+    normalized = " ".join(str(text or "").casefold().split())
+    if not normalized:
+        return False
+    if any(phrase in normalized for phrase in _REJECT_PHRASES):
+        return False
+    if _REJECT_PATTERN.search(normalized):
+        return False
+    if any(token in normalized for token in _AR_REJECT):
+        return False
+    if _ACCEPT_PATTERN.search(normalized):
+        return True
+    return any(token in normalized for token in _AR_ACCEPT)
+
+
+def _must_visit_cost(calculated_places: list[dict]) -> Decimal:
+    return sum(
+        (
+            Decimal(str(place["total_cost"]))
+            for place in calculated_places
+            if place.get("priority") == "must_visit"
+        ),
+        Decimal("0"),
+    )
 
 
 def budget_agent(state):
@@ -20,6 +103,16 @@ def budget_agent(state):
     children_count = requirements.get("children_count")
     nationality = requirements.get("nationality")
 
+    pending_decision = state.get("pending_budget_decision")
+    if not isinstance(pending_decision, dict):
+        pending_decision = None
+    if pending_decision and currency and pending_decision.get("currency"):
+        if str(pending_decision["currency"]).casefold() != str(currency).casefold():
+            pending_decision = None
+    accepted_over_budget = bool(pending_decision) and _is_budget_acceptance(
+        _latest_user_message(state.get("messages"))
+    )
+
     def failed(error):
         budget_result = {
             "status": "failed",
@@ -27,6 +120,7 @@ def budget_agent(state):
         }
         return {
             "budget_summary": budget_result,
+            "pending_budget_decision": None,
             "requires_user_input": True,
             "response": f"I couldn't prepare the budget: {error}",
             "agent_results": {
@@ -67,15 +161,32 @@ def budget_agent(state):
 
             calculated_places.append(result)
 
+        # The user may have accepted the previous over-budget question.
+        # In that case, raise the budget to cover the must-visit places so the
+        # plan can continue instead of asking the same question forever.
+        effective_budget = Decimal(str(budget))
+        required_cost = _must_visit_cost(calculated_places)
+        if accepted_over_budget and required_cost > effective_budget:
+            effective_budget = required_cost
+            requirements = {
+                **requirements,
+                "budget_amount": float(effective_budget),
+            }
+
         # Optimize places
         requires_user_decision, decision_message, budget_summary = optimize_places(
             places=calculated_places,
-            budget=Decimal(str(budget)),
+            budget=effective_budget,
             currency=currency.upper()
         )
 
         if requires_user_decision:
             return {
+                "trip_requirements": requirements,
+                "pending_budget_decision": {
+                    "required_amount": float(required_cost),
+                    "currency": currency.upper(),
+                },
                 "requires_user_input": True,
                 "response": decision_message,
                 "agent_results": {
@@ -88,6 +199,8 @@ def budget_agent(state):
 
         #  Return result
         return {
+            "trip_requirements": requirements,
+            "pending_budget_decision": None,
             "requires_user_input": False,
             "budget_summary": {
                 "status": "success",
