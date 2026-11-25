@@ -483,7 +483,7 @@ def optimize_places(
             f"Your must-visit places exceed your budget by "
             f"{float(total_cost - budget)} {currency}:\n"
             f"{places_costs}\n\n"
-            "Would you like to keep these places and increase your budget, "
+            f"Would you like to keep these places and increase your budget to {total_cost} {currency}, "
             "or remove or replace any one of them?"
         )
 

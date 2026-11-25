@@ -132,7 +132,7 @@ def ask(
     if tools:
         for _ in range(max_tool_rounds):
             response = groq_client.chat.completions.create(
-                model="openai/gpt-oss-120b",
+                model="qwen/qwen3.8-27b",
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",
@@ -180,7 +180,7 @@ def ask(
     for attempt in range(attempts):
         try:
             response = groq_client.chat.completions.create(
-                model="openai/gpt-oss-120b",
+                model="qwen/qwen3.8-27b",
                 messages=messages,
                 max_tokens=max_tokens,
                 **completion_options,

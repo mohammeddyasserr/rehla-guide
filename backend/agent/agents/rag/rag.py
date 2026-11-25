@@ -129,6 +129,7 @@ def rag_agent(state, groq_client=None):
     )
 
     return {
+        "response": answer,
         "rag_answer": [{
                 "original_question": latest_text,
                 "answer": answer,
