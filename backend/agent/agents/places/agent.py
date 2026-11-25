@@ -105,6 +105,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
             add_place(existing, existing.get("priority", "optional"))
 
     clarification_requests = []
+    unresolved_names = set()
     city_places = get_places(city=city) if must_visit_places else []
 
     # 1. Find places explicitly requested by the user.
@@ -118,6 +119,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
             add_place(match["place"], "must_visit")
 
         else:
+            unresolved_names.add(requested_name)
             clarification_requests.append({
                 "requested_name": requested_name,
                 "options": [
@@ -131,7 +133,15 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
 
     # 2. Stop if any requested place needs clarification.
     if clarification_requests:
+        updated_requirements = {
+            **requirements,
+            "must_visit_places": [
+                name for name in must_visit_places
+                if name not in unresolved_names
+            ],
+        }
         return {
+            "trip_requirements": updated_requirements,
             "selected_places": selected_places,
             "requires_user_input": True,
             "response": _clarification_response(clarification_requests),

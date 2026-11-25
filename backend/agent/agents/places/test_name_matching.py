@@ -61,6 +61,7 @@ def test_places_agent_includes_candidates_in_clarification_request():
             ],
         },
     ]
+    assert result["trip_requirements"]["must_visit_places"] == []
     assert result["response"] == (
         "What do you mean by 'Egyptian'? Did you mean "
         "'Egyptian Museum', or 'Grand Egyptian Museum'?"
