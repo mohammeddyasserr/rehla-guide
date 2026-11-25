@@ -15,6 +15,9 @@ that the user explicitly asks to visit.
 Do not include general interests or categories in this list.
 If the user does not mention specific places, return an empty list.
 
+For `destination`, return the city name only (for example "Cairo"),
+not the country or a full address.
+
 For `children_count`, extract the number of children traveling
 with the user. If no children are mentioned, use null.
 

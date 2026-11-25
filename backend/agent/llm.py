@@ -1,4 +1,5 @@
 import json
+import time
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -40,6 +41,57 @@ def _response_content(message, structured_output, response_model):
     if not isinstance(parsed, dict):
         raise ValueError("The model response must be a JSON object.")
     return parsed
+
+
+def _is_structured_output_error(exc: Exception) -> bool:
+    """Recognize Groq's intermittent structured-output failures."""
+    text = str(exc).casefold()
+    return (
+        "failed to generate json" in text
+        or "json_validate_failed" in text
+        or "failed_generation" in text
+    )
+
+
+def _json_fallback(
+    system_prompt: str,
+    user_message: str,
+    max_tokens: int,
+    groq_client,
+    response_model: type[BaseModel] | None,
+):
+    """Retry with plain JSON mode when strict json_schema generation fails."""
+    schema = (
+        json.dumps(
+            _strict_json_schema(response_model.model_json_schema()),
+            ensure_ascii=False,
+        )
+        if response_model is not None
+        else "{}"
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                f"{system_prompt}\n\n"
+                "Return only a valid JSON object that matches this JSON Schema. "
+                "Do not add markdown fences, comments, or extra text.\n"
+                f"{schema}"
+            ),
+        },
+        {"role": "user", "content": user_message},
+    ]
+    response = groq_client.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=messages,
+        max_tokens=max_tokens,
+        response_format={"type": "json_object"},
+    )
+    return _response_content(
+        response.choices[0].message,
+        structured_output=True,
+        response_model=response_model,
+    )
 
 
 def ask(
@@ -122,17 +174,46 @@ def ask(
 
         return "Stopped: maximum tool-call rounds reached."
 
-    response = groq_client.chat.completions.create(
-        model="openai/gpt-oss-120b",
-        messages=messages,
-        max_tokens=max_tokens,
-        **completion_options,
-    )
-    return _response_content(
-        response.choices[0].message,
-        structured_output,
-        response_model,
-    )
+    attempts = 3 if structured_output else 1
+    last_error: Exception | None = None
+
+    for attempt in range(attempts):
+        try:
+            response = groq_client.chat.completions.create(
+                model="openai/gpt-oss-120b",
+                messages=messages,
+                max_tokens=max_tokens,
+                **completion_options,
+            )
+            return _response_content(
+                response.choices[0].message,
+                structured_output,
+                response_model,
+            )
+        except Exception as exc:
+            last_error = exc
+            if not structured_output:
+                raise
+            retryable = _is_structured_output_error(exc) or isinstance(
+                exc, (json.JSONDecodeError, ValueError)
+            )
+            if not retryable or attempt == attempts - 1:
+                break
+            time.sleep(0.5 * (attempt + 1))
+
+    if structured_output and last_error is not None:
+        try:
+            return _json_fallback(
+                system_prompt,
+                user_message,
+                max_tokens,
+                groq_client,
+                response_model,
+            )
+        except Exception as fallback_exc:
+            raise last_error from fallback_exc
+
+    raise last_error
 
 
 def run_my_agent(

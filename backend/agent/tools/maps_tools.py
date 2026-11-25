@@ -224,16 +224,19 @@ def order_places_by_road_distance(
     }
 
 
-def geocode_location(location: str, context: str | None = None) -> dict[str, Any]:
-    """Resolve a free-text location to coordinates using Nominatim."""
-    query = location.strip()
-    if context and context.strip():
-        query = f"{query}, {context.strip()}"
-    if not query:
-        raise ValueError("Starting point cannot be empty.")
+def _search_nominatim(query: str) -> list:
+    """Run one Nominatim search, restricted to Egypt by default."""
+    params = {
+        "q": query,
+        "format": "json",
+        "limit": 1,
+        "addressdetails": 1,
+    }
+    country_codes = os.getenv("GEOCODE_COUNTRY_CODES", "eg").strip()
+    if country_codes:
+        params["countrycodes"] = country_codes
 
-    params = urlencode({"q": query, "format": "json", "limit": 1, "addressdetails": 1})
-    url = f"https://nominatim.openstreetmap.org/search?{params}"
+    url = f"https://nominatim.openstreetmap.org/search?{urlencode(params)}"
 
     request = Request(
         url,
@@ -245,7 +248,7 @@ def geocode_location(location: str, context: str | None = None) -> dict[str, Any
 
     try:
         with urlopen(request, timeout=15) as response:
-            results = json.loads(response.read().decode("utf-8"))
+            return json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
         raise RuntimeError(f"Geocoding returned HTTP {exc.code}.") from exc
     except URLError as exc:
@@ -253,8 +256,35 @@ def geocode_location(location: str, context: str | None = None) -> dict[str, Any
     except json.JSONDecodeError as exc:
         raise RuntimeError("Geocoding returned invalid JSON.") from exc
 
-    if not isinstance(results, list) or not results:
-        raise ValueError(f"I couldn't find coordinates for '{location.strip()}'.")
+
+def geocode_location(location: str, context: str | None = None) -> dict[str, Any]:
+    """Resolve a free-text location to coordinates using Nominatim."""
+    base = location.strip()
+    if not base:
+        raise ValueError("Starting point cannot be empty.")
+
+    queries: list[str] = []
+    if context and context.strip():
+        queries.append(f"{base}, {context.strip()}")
+    queries.append(base)
+    if not any("egypt" in query.casefold() for query in queries):
+        queries.append(f"{base}, Egypt")
+
+    results: list | None = None
+    service_error: RuntimeError | None = None
+    for query in dict.fromkeys(queries):
+        try:
+            results = _search_nominatim(query)
+        except RuntimeError as exc:
+            service_error = exc
+            continue
+        if results:
+            break
+
+    if not results:
+        if service_error is not None:
+            raise service_error
+        raise ValueError(f"I couldn't find coordinates for '{base}'.")
 
     result = results[0]
     try:

@@ -1,4 +1,5 @@
 
+import re
 from typing import Optional
 from datetime import datetime
 
@@ -16,7 +17,10 @@ def get_places(city: Optional[str] = None):
         query = db.query(Place).filter(Place.is_active.is_(True))
 
         if city:
-            query = query.filter(func.lower(Place.city) == city.strip().lower())
+            resolved_city = resolve_city_name(db, city)
+            if resolved_city is None:
+                return []
+            query = query.filter(func.lower(Place.city) == resolved_city.lower())
 
         places = query.all()
 
@@ -44,6 +48,95 @@ def get_places(city: Optional[str] = None):
 def normalize_name(name: str) -> str:
     """Normalize names before comparing them."""
     return " ".join(name.strip().lower().split())
+
+
+def _active_cities(db) -> list[str]:
+    rows = (
+        db.query(Place.city)
+        .filter(Place.is_active.is_(True), Place.city.isnot(None))
+        .distinct()
+        .all()
+    )
+    return [row[0] for row in rows if row[0]]
+
+
+def resolve_city_name(db, city: Optional[str]) -> Optional[str]:
+    """Match a free-text destination such as "Cairo, Egypt" to a stored city."""
+    if not city or not city.strip():
+        return None
+
+    requested = normalize_name(city)
+    cities = _active_cities(db)
+    by_name = {normalize_name(name): name for name in cities}
+
+    if requested in by_name:
+        return by_name[requested]
+
+    for normalized, original in by_name.items():
+        if re.search(
+            rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])",
+            requested,
+        ):
+            return original
+
+    return None
+
+
+def _stem(word: str) -> str:
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _words(text: str) -> list[str]:
+    return [
+        _stem(word)
+        for word in re.findall(r"[a-z0-9\u0600-\u06FF]+", normalize_name(str(text)))
+    ]
+
+
+def _token_matches(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if min(len(left), len(right)) >= 4 and (
+        left.startswith(right) or right.startswith(left)
+    ):
+        return True
+    return fuzz.ratio(left, right) >= 80
+
+
+def category_matches(interest: str, category) -> bool:
+    """Match a free-text interest to a place category or subcategory."""
+    if not interest or not str(interest).strip():
+        return False
+
+    if isinstance(category, str):
+        category = {"main": category, "subcategories": []}
+    if not isinstance(category, dict):
+        return False
+
+    requested_words = _words(interest)
+    if not requested_words:
+        return False
+
+    category_words: list[str] = []
+    main = category.get("main")
+    if main:
+        category_words.extend(_words(main))
+    for subcategory in category.get("subcategories") or []:
+        category_words.extend(_words(subcategory))
+
+    if not category_words:
+        return False
+
+    matched = sum(
+        1
+        for word in requested_words
+        if any(_token_matches(word, candidate) for candidate in category_words)
+    )
+    return matched / len(requested_words) >= 0.5
 
 
 def match_place_name(requested_name: str, city_places: list[dict]):
@@ -147,8 +240,11 @@ def search_places(
 
         # Filter by city
         if city:
+            resolved_city = resolve_city_name(db, city)
+            if resolved_city is None:
+                return []
             query = query.filter(
-                func.lower(Place.city) == city.lower()
+                func.lower(Place.city) == resolved_city.lower()
             )
 
         places = query.all()
@@ -157,24 +253,8 @@ def search_places(
         for place in places:
 
             # Filter by category
-            if category:
-                place_category = place.category or {}
-
-                main_category = place_category.get("main", "")
-                subcategories = place_category.get(
-                    "subcategories", []
-                )
-
-                category_match = (
-                    category.lower() == main_category.lower()
-                    or any(
-                        category.lower() == sub.lower()
-                        for sub in subcategories
-                    )
-                )
-
-                if not category_match:
-                    continue
+            if category and not category_matches(category, place.category):
+                continue
 
             # Filter by opening day and time
             if day:

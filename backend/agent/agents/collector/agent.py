@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from typing import Any
 
@@ -12,6 +13,9 @@ from agent.tools.maps_tools import geocode_location
 from agent.agents.collector.prompts import COLLECTOR_SYSTEM_PROMPT
 
 from pydantic import BaseModel
+
+
+logger = logging.getLogger(__name__)
 
 
 class TripRequirements(BaseModel):
@@ -46,6 +50,23 @@ def _message_text(messages: list[Any]) -> str:
         if role in ("user", "human"):
             return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
     return ""
+
+
+def _normalized_text(value: Any) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
+def _same_place(previous_name: Any, new_name: Any) -> bool:
+    """True when a new place string still refers to the resolved place."""
+    previous = _normalized_text(previous_name)
+    new = _normalized_text(new_name)
+    if not previous or not new:
+        return False
+    return (
+        previous == new
+        or previous.startswith(new + ",")
+        or new.startswith(previous + ",")
+    )
 
 
 def _ask_json(system_prompt: str, user_message: str, groq_client: Any) -> CollectorResponse:
@@ -158,6 +179,7 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
     latest_message = _message_text(messages)
     requirements = state.get("trip_requirements") or {}
     def failed(error: str) -> dict[str, Any]:
+        logger.warning("Collector extraction failed: %s", error)
         result = {
             "status": "failed",
             "error": error,
@@ -166,7 +188,10 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
             "trip_requirements": requirements,
             "missing_information": _missing_requirements(requirements),
             "requires_user_input": True,
-            "response": f"I couldn't process those trip details. Please try sending them again.{error}",
+            "response": (
+                "I couldn't process those trip details. "
+                "Please try sending them again."
+            ),
             "agent_results": {
                 "collector": result,
             },
@@ -177,15 +202,34 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
 
     try:
         if latest_message:
+            # The LLM schema expects a string; never feed it resolved coordinates.
+            llm_requirements = dict(requirements)
+            saved_start = llm_requirements.get("starting_point")
+            if isinstance(saved_start, dict):
+                llm_requirements["starting_point"] = (
+                    saved_start.get("name") or saved_start.get("display_name")
+                )
+
             extracted = _ask_json(
                 COLLECTOR_SYSTEM_PROMPT,
                 json.dumps(
-                    {"existing_requirements": requirements, "latest_user_message": latest_message},
+                    {"existing_requirements": llm_requirements, "latest_user_message": latest_message},
                     ensure_ascii=False,
                 ),
                 groq_client,
             )
             updated = extracted.trip_requirements.model_dump(exclude_none=True)
+
+            # Keep already-resolved coordinates when the LLM repeats the same place.
+            previous_start = requirements.get("starting_point")
+            new_start = updated.get("starting_point")
+            if (
+                isinstance(previous_start, dict)
+                and isinstance(new_start, str)
+                and _same_place(previous_start.get("name"), new_start)
+            ):
+                updated.pop("starting_point", None)
+
             requirements = {
                 **requirements,
                 **updated,
@@ -205,11 +249,21 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
             requirements["starting_point"] = resolved
         except (ValueError, RuntimeError) as exc:
             missing = _missing_requirements(requirements)
+            if isinstance(exc, ValueError):
+                message = (
+                    str(exc)
+                    + " Please provide a clearer starting address or place name."
+                )
+            else:
+                message = (
+                    "I couldn't verify that starting point right now. "
+                    "Please try again in a moment."
+                )
             return {
                 "trip_requirements": requirements,
                 "missing_information": missing,
                 "requires_user_input": True,
-                "response": str(exc) + " Please provide a clearer starting address or place name.",
+                "response": message,
                 "agent_results": {
                     "collector": {
                         "status": "failed",

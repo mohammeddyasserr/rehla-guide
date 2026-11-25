@@ -148,6 +148,29 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
                 })
                 selected_ids.add(place["id"])
 
+    # 3b. Ask for input when nothing matched instead of passing an empty list on.
+    if not selected_places:
+        interest_text = (
+            ", ".join(str(interest) for interest in interests)
+            if interests
+            else "your interests"
+        )
+        return {
+            "selected_places": [],
+            "requires_user_input": True,
+            "response": (
+                f"I couldn't find places in {city or 'your destination'} "
+                f"matching {interest_text}. Could you name specific places "
+                "you'd like to visit, or choose different interests?"
+            ),
+            "agent_results": {
+                "places": {
+                    "status": "failed",
+                    "error": "No places matched the destination and interests.",
+                },
+            },
+        }
+
     # 4. Return selected place IDs and priorities.
     return {
         "selected_places": selected_places,
