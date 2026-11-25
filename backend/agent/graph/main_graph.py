@@ -58,7 +58,7 @@ def build_graph(groq_client=None, embedder=None):
     builder.add_node("places", places_agent)
     builder.add_node("budget", budget_agent)
     builder.add_node("scheduler", scheduler_agent)
-    builder.add_node("validation", validation_agent)
+    builder.add_node("validation", lambda state: validation_agent(state, groq_client))
     
 
     # Register Edges

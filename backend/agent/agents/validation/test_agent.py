@@ -9,9 +9,16 @@ def _valid_state() -> dict:
         },
         "budget_summary": {
             "included_places": [
-                {"place_id": "museum-1", "priority": "must_visit"},
+                {
+                    "place_id": "museum-1",
+                    "place_name": "City Museum",
+                    "priority": "must_visit",
+                    "total_cost": 25,
+                },
             ],
             "excluded_places": [],
+            "estimated_total_cost": 25,
+            "currency": "USD",
         },
         "selected_places": [
             {"id": "museum-1", "priority": "must_visit"},
@@ -50,6 +57,29 @@ def test_validation_agent_accepts_a_valid_plan() -> None:
     assert result["plan_valid"] is True
     assert result["validation_errors"] == []
     assert result["agent_results"]["validation"]["status"] == "success"
+
+
+def test_validation_agent_uses_llm_to_write_time_free_plan_response(monkeypatch) -> None:
+    state = _valid_state()
+    called = {}
+
+    def fake_ask(system_prompt, user_message, **kwargs):
+        called["system_prompt"] = system_prompt
+        called["user_message"] = user_message
+        called["kwargs"] = kwargs
+        return "Day 1 (2026-11-24): City Museum costs 25 USD. Day total: 25 USD. Trip total: 25 USD."
+
+    monkeypatch.setattr("agent.agents.validation.agent.ask", fake_ask)
+    result = validation_agent(state, groq_client=object())
+
+    assert result["response"].startswith("Day 1")
+    assert "08:30" not in called["user_message"]
+    assert "10:00" not in called["user_message"]
+    assert '"day_total": "25"' in called["user_message"]
+    assert '"trip_total": "25"' in called["user_message"]
+    assert '"approved_estimate": "25"' in called["user_message"]
+    assert "Never mention arrival, departure, or other times." in called["system_prompt"]
+    assert called["kwargs"]["groq_client"] is not None
 
 
 def test_validation_agent_rejects_missing_must_visit_place() -> None:
