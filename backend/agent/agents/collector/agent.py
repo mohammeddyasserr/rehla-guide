@@ -94,15 +94,19 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
 
     for field in (
         "traveler_count",
-        "children_count",
         "nationality",
-        "interests",
         "budget_amount",
         "budget_currency",
     ):
         value = requirements.get(field)
-        if value is None or value == "" or value == []:
+        if value is None or value == "":
             missing.append(field)
+
+    # An empty interests list means the user explicitly has no preferences;
+    # only an unknown (None) value still needs to be asked about.
+    interests = requirements.get("interests")
+    if interests is None or interests == "":
+        missing.append("interests")
     return missing
 
 
@@ -210,12 +214,17 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
                     saved_start.get("name") or saved_start.get("display_name")
                 )
 
+            context = {
+                "existing_requirements": llm_requirements,
+                "latest_user_message": latest_message,
+            }
+            previous_question = state.get("response")
+            if previous_question:
+                context["previous_assistant_question"] = previous_question
+
             extracted = _ask_json(
                 COLLECTOR_SYSTEM_PROMPT,
-                json.dumps(
-                    {"existing_requirements": llm_requirements, "latest_user_message": latest_message},
-                    ensure_ascii=False,
-                ),
+                json.dumps(context, ensure_ascii=False),
                 groq_client,
             )
             updated = extracted.trip_requirements.model_dump(exclude_none=True)
@@ -234,6 +243,11 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
                 **requirements,
                 **updated,
             }
+
+            # Children are optional: default to zero once the traveler count is
+            # known so the collector never loops on "How many children?".
+            if requirements.get("children_count") is None:
+                requirements["children_count"] = 0
     except (json.JSONDecodeError, ValueError, TypeError) as exc:
         return failed(str(exc))
     except Exception as exc:

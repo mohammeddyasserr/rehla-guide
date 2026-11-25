@@ -19,7 +19,15 @@ For `destination`, return the city name only (for example "Cairo"),
 not the country or a full address.
 
 For `children_count`, extract the number of children traveling
-with the user. If no children are mentioned, use null.
+with the user. Use 0 when the user says there are no children.
+Use null only when children have not been mentioned at all.
+
+For `interests`, use an empty list only when the user explicitly says they
+have no preferences. Use null when interests have not been mentioned yet.
+
+The latest user message may be a short answer to the assistant's previous
+question. Use `previous_assistant_question` to interpret answers such as
+"none", "0", "yes", or a bare number.
 
 For `nationality`, extract the travelers' nationality and write either
 `egyptian` or `foreigner` only (lowercase).
