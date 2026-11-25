@@ -134,22 +134,37 @@ def get_place_by_id(place_id: str):
 
 
 def get_selected_places(selected_places: list[dict]) -> list[dict]:
-    """Fetch selected active places and preserve user priorities."""
+    """Fetch selected active places and preserve user priorities.
 
-    place_ids = [
-        item["id"]
-        for item in selected_places
-        if item.get("id")
-    ]
+    Duplicate place IDs are collapsed (``must_visit`` wins over ``optional``)
+    so a place can never be counted twice by the budget optimizer.
+    """
 
-    if not place_ids:
+    priorities: dict[str, str] = {}
+    ordered_ids: list[str] = []
+
+    for item in selected_places:
+        place_id = item.get("id")
+        if not place_id:
+            continue
+
+        place_id = str(place_id)
+        priority = item.get("priority", "optional")
+
+        if place_id not in priorities:
+            ordered_ids.append(place_id)
+            priorities[place_id] = priority
+        elif priority == "must_visit":
+            priorities[place_id] = "must_visit"
+
+    if not ordered_ids:
         return []
 
     db = SessionLocal()
 
     try:
         stmt = select(Place).where(
-            Place.id.in_(place_ids),
+            Place.id.in_(ordered_ids),
             Place.is_active.is_(True)
         )
 
@@ -162,8 +177,8 @@ def get_selected_places(selected_places: list[dict]) -> list[dict]:
 
         result = []
 
-        for item in selected_places:
-            place = places_by_id.get(item["id"])
+        for place_id in ordered_ids:
+            place = places_by_id.get(place_id)
 
             if not place:
                 continue
@@ -173,7 +188,7 @@ def get_selected_places(selected_places: list[dict]) -> list[dict]:
                 "name": place.name,
                 "ticket_price": place.ticket_price,
                 "average_visit": place.average_visit,
-                "priority": item.get("priority", "optional")
+                "priority": priorities[place_id],
             })
 
         return result
@@ -376,15 +391,30 @@ def optimize_places(
     currency: str
 ) -> tuple[bool, str | None, dict]:
 
-    must_visit = [
+    def dedupe(items: list[dict]) -> list[dict]:
+        seen: set[str] = set()
+        unique: list[dict] = []
+        for item in items:
+            place_id = str(item.get("place_id"))
+            if place_id in seen:
+                continue
+            seen.add(place_id)
+            unique.append(item)
+        return unique
+
+    must_visit = dedupe([
         p for p in places
         if p["priority"] == "must_visit"
-    ]
+    ])
 
-    optional = [
+    must_visit_ids = {str(p["place_id"]) for p in must_visit}
+
+    # Never let a place that is already a must-visit be added again as optional.
+    optional = dedupe([
         p for p in places
         if p["priority"] == "optional"
-    ]
+        and str(p["place_id"]) not in must_visit_ids
+    ])
 
     # Calculate required places cost
     required_cost = sum(

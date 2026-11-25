@@ -83,9 +83,28 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     must_visit_places = requirements.get("must_visit_places") or []
     interests = requirements.get("interests") or []
 
-    selected_places = state.get("selected_places") or []
+    # Work on a de-duplicated copy seeded from existing state so re-entering
+    # this node (e.g. after a clarification turn) never duplicates places.
+    selected_places: list[dict[str, Any]] = []
+    selected_ids: set[str] = set()
+
+    def add_place(place: dict[str, Any], priority: str) -> None:
+        place_id = str(place["id"])
+        if place_id in selected_ids:
+            if priority == "must_visit":
+                for item in selected_places:
+                    if item["id"] == place_id:
+                        item["priority"] = "must_visit"
+                        break
+            return
+        selected_places.append({"id": place_id, "priority": priority})
+        selected_ids.add(place_id)
+
+    for existing in state.get("selected_places") or []:
+        if existing.get("id"):
+            add_place(existing, existing.get("priority", "optional"))
+
     clarification_requests = []
-    selected_ids = set()
     city_places = get_places(city=city) if must_visit_places else []
 
     # 1. Find places explicitly requested by the user.
@@ -96,14 +115,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
         )
 
         if match["status"] in {"exact_match", "auto_match"}:
-            place = match["place"]
-
-            if place["id"] not in selected_ids:
-                selected_places.append({
-                    "id": place["id"],
-                    "priority": "must_visit",
-                })
-                selected_ids.add(place["id"])
+            add_place(match["place"], "must_visit")
 
         else:
             clarification_requests.append({
@@ -141,12 +153,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
         )
 
         for place in results:
-            if place["id"] not in selected_ids:
-                selected_places.append({
-                    "id": place["id"],
-                    "priority": "optional",
-                })
-                selected_ids.add(place["id"])
+            add_place(place, "optional")
 
     # 3b. Ask for input when nothing matched instead of passing an empty list on.
     if not selected_places:
