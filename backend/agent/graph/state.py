@@ -26,6 +26,17 @@ class RehlaState(TypedDict, total=False):
     trip_requirements: dict
     missing_information: list[str]
 
+    # Per-turn interpretation and outputs (reset by the orchestrator each turn)
+    trip_updates: dict
+    knowledge_question: str | None
+    knowledge_answer: str | None
+    clarification_prompt: str | None
+    itinerary_edits: dict
+
+    # Active plan revision: earliest stage to rerun, a snapshot of the
+    # previous valid plan for rollback, and the change descriptions.
+    revision: dict | None
+
     # Places
     selected_places: list[dict]
 

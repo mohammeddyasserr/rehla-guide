@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import math
+import re
+from datetime import date
 from typing import Any
 
-from agent.llm import ask
 from agent.tools.maps_tools import geocode_location
-
-from agent.agents.collector.prompts import COLLECTOR_SYSTEM_PROMPT
 
 from pydantic import BaseModel
 
@@ -32,24 +30,40 @@ class TripRequirements(BaseModel):
     nationality: str | None = None
 
 
-class CollectorResponse(BaseModel):
-    trip_requirements: TripRequirements
+_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _message_text(messages: list[Any]) -> str:
-    """Return the latest user message from LangChain or API-style messages."""
-    for message in reversed(messages):
-        if isinstance(message, dict):
-            role = message.get("role") or message.get("type")
-            content = message.get("content", "")
+def _is_exact_iso_date(value: Any) -> bool:
+    if not isinstance(value, str) or not _ISO_DATE_PATTERN.fullmatch(value.strip()):
+        return False
+    try:
+        date.fromisoformat(value.strip())
+    except ValueError:
+        return False
+    return True
+
+
+def _clean_updates(trip_updates: Any) -> dict[str, Any]:
+    """Keep only explicitly provided, well-formed requirement updates.
+
+    Never guess: a start date that is not an exact ISO day (for example
+    "March" or "2027-03") is dropped so the field stays missing.
+    """
+    if not isinstance(trip_updates, dict):
+        return {}
+    known = set(TripRequirements.model_fields)
+    updates = {
+        key: value
+        for key, value in trip_updates.items()
+        if key in known and value is not None
+    }
+    if "start_date" in updates:
+        if _is_exact_iso_date(updates["start_date"]):
+            updates["start_date"] = updates["start_date"].strip()
         else:
-            role = getattr(message, "type", None)
-            if role is None:
-                role = getattr(message, "role", None)
-            content = getattr(message, "content", "")
-        if role in ("user", "human"):
-            return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-    return ""
+            logger.info("Dropping non-exact start_date update: %r", updates["start_date"])
+            updates.pop("start_date")
+    return updates
 
 
 def _normalized_text(value: Any) -> str:
@@ -66,17 +80,6 @@ def _same_place(previous_name: Any, new_name: Any) -> bool:
         previous == new
         or previous.startswith(new + ",")
         or new.startswith(previous + ",")
-    )
-
-
-def _ask_json(system_prompt: str, user_message: str, groq_client: Any) -> CollectorResponse:
-    return ask(
-        system_prompt,
-        user_message,
-        max_tokens=700,
-        groq_client=groq_client,
-        structured_output=True,
-        response_model=CollectorResponse,
     )
 
 
@@ -160,98 +163,48 @@ def _clarification_message(missing: list[str]) -> str:
     return " ".join(questions[field] for field in missing)
 
 
-def create_collector_agent(groq_client: Any):
-    """Bind the Collector Agent to the application's already configured client.
+def create_collector_agent(groq_client: Any = None):
+    """Build the Collector node.
 
-    `backend.agent.llm.ask` owns model invocation; this factory only receives
-    the client configured by the service/graph composition layer.
+    The orchestrator interprets the user message once and stores the explicit
+    `trip_updates`; the collector only merges and validates them, so it makes
+    no LLM call. `groq_client` is accepted for graph-wiring compatibility.
     """
     def collector_agent(state: dict[str, Any]) -> dict[str, Any]:
-        return _collector_agent(state, groq_client)
+        return _collector_agent(state)
 
     return collector_agent
 
 
-def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
-    """Extract trip requirements and ask for required details that are missing.
+def _collector_agent(state: dict[str, Any]) -> dict[str, Any]:
+    """Merge trip updates and ask for required details that are missing.
 
-    The node returns `requires_user_input=True` and a clarification response
-    while required details are missing. Existing requirements are included on
-    every turn so LangGraph can resume this node after the user replies.
+    The node returns `requires_user_input=True` and a `clarification_prompt`
+    while required details are missing. It never writes `response`; the
+    response composer combines the clarification with any other output.
     """
-    messages = state.get("messages", [])
-    latest_message = _message_text(messages)
-    requirements = state.get("trip_requirements") or {}
-    def failed(error: str) -> dict[str, Any]:
-        logger.warning("Collector extraction failed: %s", error)
-        result = {
-            "status": "failed",
-            "error": error,
-        }
-        return {
-            "trip_requirements": requirements,
-            "missing_information": _missing_requirements(requirements),
-            "requires_user_input": True,
-            "response": (
-                "I couldn't process those trip details. "
-                "Please try sending them again."
-            ),
-            "agent_results": {
-                "collector": result,
-            },
-        }
+    requirements = dict(state.get("trip_requirements") or {})
+    updated = _clean_updates(state.get("trip_updates"))
 
-    if groq_client is None:
-        return failed("A Groq client was not provided.")
+    # Keep already-resolved coordinates when the update repeats the same place.
+    previous_start = requirements.get("starting_point")
+    new_start = updated.get("starting_point")
+    if (
+        isinstance(previous_start, dict)
+        and isinstance(new_start, str)
+        and _same_place(previous_start.get("name"), new_start)
+    ):
+        updated.pop("starting_point", None)
 
-    try:
-        if latest_message:
-            # The LLM schema expects a string; never feed it resolved coordinates.
-            llm_requirements = dict(requirements)
-            saved_start = llm_requirements.get("starting_point")
-            if isinstance(saved_start, dict):
-                llm_requirements["starting_point"] = (
-                    saved_start.get("name") or saved_start.get("display_name")
-                )
+    requirements = {
+        **requirements,
+        **updated,
+    }
 
-            context = {
-                "existing_requirements": llm_requirements,
-                "latest_user_message": latest_message,
-            }
-            previous_question = state.get("response")
-            if previous_question:
-                context["previous_assistant_question"] = previous_question
-
-            extracted = _ask_json(
-                COLLECTOR_SYSTEM_PROMPT,
-                json.dumps(context, ensure_ascii=False),
-                groq_client,
-            )
-            updated = extracted.trip_requirements.model_dump(exclude_none=True)
-
-            # Keep already-resolved coordinates when the LLM repeats the same place.
-            previous_start = requirements.get("starting_point")
-            new_start = updated.get("starting_point")
-            if (
-                isinstance(previous_start, dict)
-                and isinstance(new_start, str)
-                and _same_place(previous_start.get("name"), new_start)
-            ):
-                updated.pop("starting_point", None)
-
-            requirements = {
-                **requirements,
-                **updated,
-            }
-
-            # Children are optional: default to zero once the traveler count is
-            # known so the collector never loops on "How many children?".
-            if requirements.get("children_count") is None:
-                requirements["children_count"] = 0
-    except (json.JSONDecodeError, ValueError, TypeError) as exc:
-        return failed(str(exc))
-    except Exception as exc:
-        return failed(str(exc))
+    # Children are optional: default to zero so the collector never loops on
+    # "How many children?".
+    if requirements.get("children_count") is None:
+        requirements["children_count"] = 0
 
     starting_point = requirements.get("starting_point")
     if isinstance(starting_point, str) and starting_point.strip():
@@ -277,7 +230,7 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
                 "trip_requirements": requirements,
                 "missing_information": missing,
                 "requires_user_input": True,
-                "response": message,
+                "clarification_prompt": message,
                 "agent_results": {
                     "collector": {
                         "status": "failed",
@@ -296,7 +249,7 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         )
     if missing:
         responses.append(_clarification_message(missing))
-    response = " ".join(responses) if responses else None
+    clarification = " ".join(responses) if responses else None
     result_errors: list[str] = []
     if missing:
         result_errors.append(f"Additional trip information is required: {missing}.")
@@ -307,7 +260,7 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
         "trip_requirements": requirements,
         "missing_information": missing,
         "requires_user_input": needs_input,
-        "response": response,
+        "clarification_prompt": clarification,
         "agent_results": {
             "collector": {
                 "status": "failed" if needs_input else "success",
@@ -317,4 +270,4 @@ def _collector_agent(state: dict[str, Any], groq_client: Any) -> dict[str, Any]:
     }
 
 
-__all__ = ["create_collector_agent"]
+__all__ = ["TripRequirements", "create_collector_agent"]

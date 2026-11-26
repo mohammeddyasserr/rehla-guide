@@ -70,33 +70,35 @@ def _message_text(message):
     return str(message)
 
 
+_RAG_FAILURE_ANSWER = "I couldn't answer that travel question right now. Please try again in a moment."
+
+
+def _failed(error):
+    return {
+        "knowledge_answer": _RAG_FAILURE_ANSWER,
+        "agent_results": {
+            "rag": {
+                "status": "failed",
+                "error": error,
+            }
+        },
+    }
+
+
 def rag_agent(state, groq_client=None, embedder=None):
     messages = state.get("messages", [])
 
     if not messages:
-        return {
-            "agent_results": {
-                "rag": {
-                    "status": "failed",
-                    "error": "No conversation messages found.",
-                }
-            }
-        }
+        return _failed("No conversation messages found.")
 
     groq_client = groq_client # or state.get("groq_client")
     if groq_client is None:
-        return {
-            "agent_results": {
-                "rag": {
-                    "status": "failed",
-                    "error": "A Groq client was not provided.",
-                }
-            }
-        }
+        return _failed("A Groq client was not provided.")
 
     conversation = messages[:-1]
-    latest_message = messages[-1]
-    latest_text = _message_text(latest_message)
+    # Answer only the separate knowledge question the orchestrator extracted,
+    # not the whole message (which may also carry trip details).
+    latest_text = (state.get("knowledge_question") or "").strip() or _message_text(messages[-1])
 
     history_text = "\n".join(
         f"{getattr(message, 'type', message.__class__.__name__)}: {_message_text(message)}"
@@ -118,18 +120,21 @@ def rag_agent(state, groq_client=None, embedder=None):
         retrieval_results.append(result)
         return result
 
-    answer = ask(
-        system_prompt=RAG_SYSTEM_PROMPT,
-        user_message=user_message,
-        max_tokens=700,
-        groq_client=groq_client,
-        tools=RAG_TOOLS_SCHEMA,
-        tool_registry={"rag_tool": retrieve},
-        verbose=True,
-    )
+    try:
+        answer = ask(
+            system_prompt=RAG_SYSTEM_PROMPT,
+            user_message=user_message,
+            max_tokens=700,
+            groq_client=groq_client,
+            tools=RAG_TOOLS_SCHEMA,
+            tool_registry={"rag_tool": retrieve},
+            verbose=True,
+        )
+    except Exception as exc:
+        return _failed(str(exc))
 
     return {
-        "response": answer,
+        "knowledge_answer": answer,
         "rag_answer": [{
                 "original_question": latest_text,
                 "answer": answer,
@@ -144,8 +149,8 @@ def rag_agent(state, groq_client=None, embedder=None):
 
 def create_rag_agent(groq_client=None, embedder=None):
     def rag_agent_node(state):
-        result = rag_agent(state, groq_client=groq_client, embedder=embedder)
-        result["requires_user_input"] = False
-        return result
+        # Only writes knowledge_answer/rag_answer; trip progress and the
+        # collector's clarification state are left untouched.
+        return rag_agent(state, groq_client=groq_client, embedder=embedder)
 
     return rag_agent_node

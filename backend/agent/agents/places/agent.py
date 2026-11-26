@@ -82,6 +82,7 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     city = requirements.get("destination")
     must_visit_places = requirements.get("must_visit_places") or []
     interests = requirements.get("interests") or []
+    excluded_ids = {str(place_id) for place_id in requirements.get("excluded_place_ids") or []}
 
     # Rebuild the selection from the current requirements on every entry.
     # Seeding from the previous selection kept places the user had removed
@@ -161,6 +162,9 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
         )
 
         for place in results:
+            # Places the user removed from a plan are not re-added as optional.
+            if str(place["id"]) in excluded_ids:
+                continue
             add_place(place, "optional")
 
     # 3b. Ask for input when nothing matched instead of passing an empty list on.
