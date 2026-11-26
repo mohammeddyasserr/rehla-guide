@@ -13,6 +13,7 @@ import copy
 from typing import Any
 
 from agent.agents.collector.agent import _clean_updates, _same_place
+from agent.i18n import state_language, t
 from agent.tools.places_tools import match_place_name, normalize_name
 
 
@@ -31,20 +32,6 @@ _FIELD_STAGE = {
     "start_date": "scheduler",
     "duration_days": "scheduler",
     "starting_point": "scheduler",
-}
-
-_FIELD_LABELS = {
-    "destination": "destination",
-    "interests": "interests",
-    "must_visit_places": "must-visit places",
-    "budget_amount": "budget",
-    "budget_currency": "budget currency",
-    "traveler_count": "number of travelers",
-    "children_count": "number of children",
-    "nationality": "nationality",
-    "start_date": "start date",
-    "duration_days": "trip length (days)",
-    "starting_point": "starting point",
 }
 
 # Everything a revision may overwrite; restored as a whole on failure.
@@ -90,6 +77,40 @@ def _names_match(left: Any, right: Any) -> bool:
     return bool(a and b) and (a == b or a in b or b in a)
 
 
+def match_option(
+    answer: str,
+    options: list[str],
+    fragment_only: bool = False,
+) -> str | list[str] | None:
+    """Match a reply to one of the offered option names.
+
+    Returns the chosen name, the still-ambiguous names, or None. A bare
+    number picks that option. With `fragment_only` the reply must itself be
+    part of an option name (or an exact name), so a whole question that merely
+    mentions an option ("history of the Coptic Museum?") is not an answer.
+    """
+    text = normalize_name(str(answer or "")).strip(" .!?,;:'\"")
+    if not text or not options:
+        return None
+    if text.isdigit():
+        index = int(text) - 1
+        return options[index] if 0 <= index < len(options) else None
+    if len(text) < 3:
+        return None
+    exact = [name for name in options if normalize_name(name) == text]
+    if fragment_only:
+        hits = exact or [name for name in options if text in normalize_name(name)]
+    else:
+        hits = exact or [name for name in options if _names_match(text, name)]
+        if not hits:
+            match = match_place_name(text, [{"id": name, "name": name} for name in options])
+            if match["status"] in {"exact_match", "auto_match"}:
+                return match["place"]["name"]
+    if len(hits) == 1:
+        return hits[0]
+    return hits or None
+
+
 def _match_plan_place(name: str, plan_places: list[dict[str, str]]) -> dict | list | None:
     """Return the single matching plan place, a list of candidates, or None."""
     contained = [place for place in plan_places if _names_match(name, place["name"])]
@@ -111,18 +132,24 @@ def _same_value(field: str, current: Any, new: Any) -> bool:
     return current == new
 
 
-def _describe(field: str, value: Any, requirements: dict[str, Any]) -> str:
+def _describe(field: str, value: Any, requirements: dict[str, Any], lang: str) -> str:
+    # Values (names, dates, amounts, currency codes) are shown as-is.
     if isinstance(value, list):
-        value = ", ".join(str(item) for item in value) or "none"
+        value = t(lang, "list_sep").join(str(item) for item in value) or t(lang, "none")
     if field == "budget_amount":
         currency = requirements.get("budget_currency")
         value = f"{value} {currency}" if currency else value
-    return f"Changed {_FIELD_LABELS.get(field, field)} to {value}."
+    return t(lang, "revision_changed", field=t(lang, f"field.{field}"), value=value)
 
 
-def _ask(question: str) -> dict[str, Any]:
-    """Ask for clarification and change nothing."""
-    return {"revision": None, "clarification_prompt": question, "requires_user_input": True}
+def _ask(question: str, pending: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Ask for clarification and change nothing; remember what was asked."""
+    return {
+        "revision": None,
+        "clarification_prompt": question,
+        "requires_user_input": True,
+        "pending_clarification": pending or {"kind": "details", "question": question},
+    }
 
 
 def _snapshot(state: dict[str, Any]) -> dict[str, Any]:
@@ -132,20 +159,25 @@ def _snapshot(state: dict[str, Any]) -> dict[str, Any]:
 def revision_agent(state: dict[str, Any]) -> dict[str, Any]:
     if state.get("clarification_prompt"):
         # The orchestrator already found the request ambiguous or unsupported.
-        return {"revision": None, "requires_user_input": True}
+        return {
+            "revision": None,
+            "requires_user_input": True,
+            "pending_clarification": {"kind": "details", "question": state["clarification_prompt"]},
+        }
 
+    lang = state_language(state)
     requirements = dict(state.get("trip_requirements") or {})
     raw_updates = state.get("trip_updates") or {}
     updates = _clean_updates(raw_updates)
     if raw_updates.get("start_date") and "start_date" not in updates:
-        return _ask("Which exact start date (YYYY-MM-DD) should I move your trip to?")
+        return _ask(t(lang, "revision_exact_date"))
 
     changed = {
         field: value
         for field, value in updates.items()
         if not _same_value(field, requirements.get(field), value)
     }
-    changes = [_describe(field, value, {**requirements, **changed}) for field, value in changed.items()]
+    changes = [_describe(field, value, {**requirements, **changed}, lang) for field, value in changed.items()]
     stages = {_FIELD_STAGE[field] for field in changed if field in _FIELD_STAGE}
 
     edits = state.get("itinerary_edits") or {}
@@ -158,23 +190,34 @@ def revision_agent(state: dict[str, Any]) -> dict[str, Any]:
     for name in edits.get("remove_places") or []:
         match = _match_plan_place(name, plan_places)
         if match is None:
-            return _ask(f"I couldn't find '{name}' in your current plan. Which place should I remove?")
+            return _ask(t(lang, "revision_place_not_found", name=name))
         if isinstance(match, list):
-            options = " or ".join(f"'{place['name']}'" for place in match[:3])
-            return _ask(f"Which place should I remove: {options}?")
+            options = t(lang, "or").join(f"'{place['name']}'" for place in match[:3])
+            question = t(lang, "revision_which_remove", options=options)
+            return _ask(
+                question,
+                {
+                    "kind": "choice",
+                    "target": "remove_places",
+                    "question": question,
+                    "requests": [
+                        {"requested_name": name, "options": [place["name"] for place in match[:3]]}
+                    ],
+                },
+            )
         if match["id"] not in excluded_ids:
             excluded_ids.append(match["id"])
         must_visit = [item for item in must_visit if not _names_match(item, match["name"])]
-        changes.append(f"Removed {match['name']}.")
+        changes.append(t(lang, "revision_removed", name=match["name"]))
         places_edited = True
 
     for name in edits.get("add_places") or []:
         if any(_names_match(name, place["name"]) for place in plan_places):
-            notes.append(f"{name} is already in your plan.")
+            notes.append(t(lang, "revision_already_in_plan", name=name))
             continue
         if not any(_names_match(name, item) for item in must_visit):
             must_visit.append(name)
-        changes.append(f"Added {name}.")
+        changes.append(t(lang, "revision_added", name=name))
         places_edited = True
 
     if places_edited:
@@ -182,7 +225,7 @@ def revision_agent(state: dict[str, Any]) -> dict[str, Any]:
         changed["must_visit_places"] = must_visit
 
     if not stages:
-        return _ask(" ".join(notes + ["What would you like to change in your plan?"]))
+        return _ask(" ".join(notes + [t(lang, "revision_what_change")]))
 
     start = next(stage for stage in STAGE_ORDER if stage in stages)
     rerun = STAGE_ORDER[STAGE_ORDER.index(start):] + ("validation",)
@@ -213,26 +256,24 @@ def finalize_revision(state: dict[str, Any]) -> dict[str, Any]:
     if not revision:
         return {}
 
+    lang = state_language(state)
     validation = (state.get("agent_results") or {}).get("validation") or {}
     if state.get("plan_valid") is True and validation.get("status") == "success":
-        summary = "I updated your plan. " + " ".join(revision.get("changes") or [])
+        summary = t(lang, "revision_updated") + " " + " ".join(revision.get("changes") or [])
         parts = [summary.strip(), (state.get("response") or "").strip()]
         return {"revision": None, "response": "\n\n".join(part for part in parts if part)}
 
     reason = (
         state.get("clarification_prompt")
         or state.get("response")
-        or "Something went wrong while updating the plan."
+        or t(lang, "revision_error")
     )
     return {
         **copy.deepcopy(revision.get("snapshot") or {}),
         "revision": None,
         "clarification_prompt": None,
         "requires_user_input": True,
-        "response": (
-            f"I couldn't apply that change. {reason.strip()}\n\n"
-            "Your current plan has not been changed."
-        ),
+        "response": t(lang, "revision_failed", reason=reason.strip()),
     }
 
 

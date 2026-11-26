@@ -18,6 +18,8 @@ class RehlaState(TypedDict, total=False):
     trip_id: str
     requires_user_input: bool
     response: str | None
+    # "en" or "ar"; chosen per turn by the orchestrator and kept across turns.
+    response_language: str
 
     # Conversation
     messages: Annotated[list, add_messages]
@@ -32,6 +34,13 @@ class RehlaState(TypedDict, total=False):
     knowledge_answer: str | None
     clarification_prompt: str | None
     itinerary_edits: dict
+
+    # The planning question the assistant is waiting on, kept across turns so
+    # short answers ("Egyptian Civilization", "2", "yes") are read as answers:
+    # {"kind": "choice", "target": "must_visit_places" | "remove_places",
+    #  "requests": [{"requested_name", "options": [names]}], "question"}
+    # {"kind": "details" | "confirm", "question", "fields"?}
+    pending_clarification: dict | None
 
     # Active plan revision: earliest stage to rerun, a snapshot of the
     # previous valid plan for rollback, and the change descriptions.

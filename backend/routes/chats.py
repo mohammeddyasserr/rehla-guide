@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from agent.i18n import detect_language, normalize_language, t
 from database import get_db
 from models.chat import ChatMessage, ChatThread
 
@@ -27,6 +28,8 @@ class ChatResponse(BaseModel):
     requires_user_input: bool
     trip_plan: dict | None = None
     apis_used: list[str] = Field(default_factory=list)
+    # "en" or "ar": lets the client render the reply right-to-left for Arabic.
+    response_language: str = "en"
 
 
 class ChatMessageResponse(BaseModel):
@@ -91,10 +94,11 @@ def send_message(
         logger.error("Chat graph invocation failed for thread %s", thread_id)
         raise HTTPException(
             status_code=502,
-            detail="The trip assistant could not process this message.",
+            detail=t(detect_language(payload.message), "assistant_unavailable"),
         )
 
-    assistant_message = result.get("response") or "Your trip plan is ready."
+    response_language = normalize_language(result.get("response_language"))
+    assistant_message = result.get("response") or t(response_language, "plan_ready")
     db.add(
         ChatMessage(
             thread_id=thread_id,
@@ -111,6 +115,7 @@ def send_message(
         requires_user_input=bool(result.get("requires_user_input")),
         trip_plan=result.get("trip_plan"),
         apis_used=list(dict.fromkeys(apis_used)),
+        response_language=response_language,
     )
 
 

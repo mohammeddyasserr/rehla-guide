@@ -8,6 +8,7 @@ import re
 from datetime import date
 from typing import Any
 
+from agent.i18n import state_language, t
 from agent.tools.maps_tools import geocode_location
 
 from pydantic import BaseModel
@@ -114,53 +115,44 @@ def _missing_requirements(requirements: dict[str, Any]) -> list[str]:
 
 
 def _validate_requirements(requirements: dict[str, Any]) -> list[str]:
-    """Return deterministic validation errors for provided numeric requirements."""
+    """Return deterministic validation error codes for provided numeric requirements.
+
+    Codes are translated with `agent.i18n.t(lang, "invalid." + code)`.
+    """
     errors: list[str] = []
     budget = requirements.get("budget_amount")
     if budget is not None:
         if isinstance(budget, bool) or not isinstance(budget, (int, float)):
-            errors.append("budget_amount must be a number")
+            errors.append("budget_not_number")
         elif isinstance(budget, float) and not math.isfinite(budget):
-            errors.append("budget_amount must be a finite number")
+            errors.append("budget_not_finite")
         elif budget < 0:
-            errors.append("budget_amount cannot be negative")
+            errors.append("budget_negative")
 
     travelers = requirements.get("traveler_count")
     travelers_valid = isinstance(travelers, int) and not isinstance(travelers, bool)
     if travelers is not None:
         if not travelers_valid:
-            errors.append("traveler_count must be a whole number")
+            errors.append("travelers_not_whole")
         elif travelers < 1:
-            errors.append("traveler_count must be at least 1")
+            errors.append("travelers_min")
 
     children = requirements.get("children_count")
     children_valid = isinstance(children, int) and not isinstance(children, bool)
     if children is not None:
         if not children_valid:
-            errors.append("children_count must be a whole number")
+            errors.append("children_not_whole")
         elif children < 0:
-            errors.append("children_count cannot be negative")
+            errors.append("children_negative")
 
     if travelers_valid and children_valid and children > travelers:
-        errors.append("children_count cannot exceed traveler_count")
+        errors.append("children_exceed")
 
     return errors
 
 
-def _clarification_message(missing: list[str]) -> str:
-    questions = {
-        "destination": "Where would you like to go?",
-        "duration_days": "How many days will your trip last?",
-        "start_date": "When will your trip start?",
-        "traveler_count": "How many people are traveling?",
-        "children_count": "How many children are traveling?",
-        "nationality": "What is the travelers' nationality?",
-        "interests": "What are you interested in seeing or doing?",
-        "budget_amount": "What is your approximate budget?",
-        "budget_currency": "Which currency should I use for the budget?",
-        "starting_point": "Where would you like to start your trip from?",
-    }
-    return " ".join(questions[field] for field in missing)
+def _clarification_message(missing: list[str], lang: str = "en") -> str:
+    return " ".join(t(lang, f"ask.{field}") for field in missing)
 
 
 def create_collector_agent(groq_client: Any = None):
@@ -183,6 +175,7 @@ def _collector_agent(state: dict[str, Any]) -> dict[str, Any]:
     while required details are missing. It never writes `response`; the
     response composer combines the clarification with any other output.
     """
+    lang = state_language(state)
     requirements = dict(state.get("trip_requirements") or {})
     updated = _clean_updates(state.get("trip_updates"))
 
@@ -217,20 +210,24 @@ def _collector_agent(state: dict[str, Any]) -> dict[str, Any]:
         except (ValueError, RuntimeError) as exc:
             missing = _missing_requirements(requirements)
             if isinstance(exc, ValueError):
-                message = (
-                    str(exc)
-                    + " Please provide a clearer starting address or place name."
+                message = t(
+                    lang,
+                    "starting_point_not_found",
+                    error=str(exc),
+                    place=starting_point.strip(),
                 )
             else:
-                message = (
-                    "I couldn't verify that starting point right now. "
-                    "Please try again in a moment."
-                )
+                message = t(lang, "starting_point_unavailable")
             return {
                 "trip_requirements": requirements,
                 "missing_information": missing,
                 "requires_user_input": True,
                 "clarification_prompt": message,
+                "pending_clarification": {
+                    "kind": "details",
+                    "fields": ["starting_point"],
+                    "question": message,
+                },
                 "agent_results": {
                     "collector": {
                         "status": "failed",
@@ -240,15 +237,21 @@ def _collector_agent(state: dict[str, Any]) -> dict[str, Any]:
             }
 
     missing = _missing_requirements(requirements)
-    validation_errors = _validate_requirements(requirements)
+    error_codes = _validate_requirements(requirements)
+    # Diagnostics stay in English; only the user-facing text is translated.
+    validation_errors = [t("en", f"invalid.{code}") for code in error_codes]
     needs_input = bool(missing or validation_errors)
     responses: list[str] = []
-    if validation_errors:
+    if error_codes:
         responses.append(
-            "Please correct these trip details: " + "; ".join(validation_errors) + "."
+            t(
+                lang,
+                "correct_details",
+                errors=t(lang, "error_sep").join(t(lang, f"invalid.{code}") for code in error_codes),
+            )
         )
     if missing:
-        responses.append(_clarification_message(missing))
+        responses.append(_clarification_message(missing, lang))
     clarification = " ".join(responses) if responses else None
     result_errors: list[str] = []
     if missing:
@@ -261,6 +264,15 @@ def _collector_agent(state: dict[str, Any]) -> dict[str, Any]:
         "missing_information": missing,
         "requires_user_input": needs_input,
         "clarification_prompt": clarification,
+        "pending_clarification": (
+            {
+                "kind": "details",
+                "fields": missing + [f"invalid:{code}" for code in error_codes],
+                "question": clarification,
+            }
+            if needs_input
+            else None
+        ),
         "agent_results": {
             "collector": {
                 "status": "failed" if needs_input else "success",

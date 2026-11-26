@@ -97,14 +97,22 @@ def _cost(place, **_kwargs):
     }
 
 
-class PlanRevisionTests(unittest.TestCase):
+class PlanGraphTestCase(unittest.TestCase):
+    """Fixture: a real graph with faked I/O and an already generated valid plan."""
+
+    initial_message = "Plan my Cairo trip"
+
     def setUp(self):
+        self.plan_prompts = []
         self.decisions = []
         self.search_calls = 0
         self.budget_calls = 0
         self.schedule_calls = []
 
+        self.orchestrator_calls = []
+
         def orchestrator_ask(**kwargs):
+            self.orchestrator_calls.append(kwargs)
             if kwargs.get("response_model") is OrchestratorDecision:
                 return self.decisions.pop(0)
             return "Hi!"
@@ -124,7 +132,7 @@ class PlanRevisionTests(unittest.TestCase):
         self.solve = solve
         patchers = [
             patch.object(orchestrator_module, "ask", side_effect=orchestrator_ask),
-            patch.object(validation_module, "ask", return_value=PLAN_TEXT),
+            patch.object(validation_module, "ask", side_effect=self.plan_ask),
             patch.object(
                 collector_module,
                 "geocode_location",
@@ -143,12 +151,18 @@ class PlanRevisionTests(unittest.TestCase):
         self.graph = create_graph(MemorySaver(), groq_client=object(), embedder=None)
         self.config = {"configurable": {"thread_id": "revision-thread"}}
 
-        first = self.send("Plan my Cairo trip", _decision(**INITIAL_REQUIREMENTS))
+        first = self.send(self.initial_message, _decision(**INITIAL_REQUIREMENTS))
         self.assertTrue(first["plan_valid"], first.get("validation_errors"))
         self.assertEqual(first["response"], PLAN_TEXT)
+        self.first_turn = first
         self.initial = copy.deepcopy(first)
         self.search_calls = self.budget_calls = 0
         self.schedule_calls.clear()
+
+    def plan_ask(self, system_prompt, *_args, **_kwargs):
+        """Fake final-plan wording call; records the system prompt."""
+        self.plan_prompts.append(system_prompt)
+        return PLAN_TEXT
 
     def send(self, text, decision):
         self.decisions.append(decision)
@@ -162,6 +176,8 @@ class PlanRevisionTests(unittest.TestCase):
             self.assertEqual(result[key], self.initial[key], key)
         self.assertIsNone(result.get("revision"))
 
+
+class PlanRevisionTests(PlanGraphTestCase):
     # 1. Date change -> only scheduling and validation rerun.
     def test_date_change_preserves_destination_budget_and_places(self):
         result = self.send("Move the trip to April 1st 2027", _decision(start_date="2027-04-01"))

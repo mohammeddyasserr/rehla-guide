@@ -1,3 +1,4 @@
+from agent.i18n import llm_language_instruction, state_language, t
 from agent.llm import ask
 from agent.tools.rag_tool import rag_tool
 
@@ -70,12 +71,9 @@ def _message_text(message):
     return str(message)
 
 
-_RAG_FAILURE_ANSWER = "I couldn't answer that travel question right now. Please try again in a moment."
-
-
-def _failed(error):
+def _failed(error, lang="en"):
     return {
-        "knowledge_answer": _RAG_FAILURE_ANSWER,
+        "knowledge_answer": t(lang, "rag_failed"),
         "agent_results": {
             "rag": {
                 "status": "failed",
@@ -86,14 +84,15 @@ def _failed(error):
 
 
 def rag_agent(state, groq_client=None, embedder=None):
+    lang = state_language(state)
     messages = state.get("messages", [])
 
     if not messages:
-        return _failed("No conversation messages found.")
+        return _failed("No conversation messages found.", lang)
 
     groq_client = groq_client # or state.get("groq_client")
     if groq_client is None:
-        return _failed("A Groq client was not provided.")
+        return _failed("A Groq client was not provided.", lang)
 
     conversation = messages[:-1]
     # Answer only the separate knowledge question the orchestrator extracted,
@@ -122,7 +121,7 @@ def rag_agent(state, groq_client=None, embedder=None):
 
     try:
         answer = ask(
-            system_prompt=RAG_SYSTEM_PROMPT,
+            system_prompt=RAG_SYSTEM_PROMPT + "\n\n" + llm_language_instruction(lang),
             user_message=user_message,
             max_tokens=700,
             groq_client=groq_client,
@@ -131,7 +130,7 @@ def rag_agent(state, groq_client=None, embedder=None):
             verbose=True,
         )
     except Exception as exc:
-        return _failed(str(exc))
+        return _failed(str(exc), lang)
 
     return {
         "knowledge_answer": answer,

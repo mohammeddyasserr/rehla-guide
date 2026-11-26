@@ -3,6 +3,8 @@ import traceback
 from decimal import Decimal
 from typing import Any
 
+from agent.i18n import state_language, t
+
 from agent.tools.budget import (
     get_selected_places,
     calculate_place_cost,
@@ -91,6 +93,33 @@ def _must_visit_cost(calculated_places: list[dict]) -> Decimal:
     )
 
 
+def _over_budget_message(lang, calculated_places, required_cost, budget, currency):
+    """Translated version of `optimize_places`' over-budget question.
+
+    Uses the same values: the must-visit costs, the excess over the budget,
+    and the amount the budget must be raised to.
+    """
+    must_visit = []
+    seen = set()
+    for place in calculated_places:
+        place_id = str(place.get("place_id"))
+        if place.get("priority") == "must_visit" and place_id not in seen:
+            seen.add(place_id)
+            must_visit.append(place)
+    lines = "\n".join(
+        t(lang, "budget_place_line", name=place["place_name"], cost=place["total_cost"], currency=currency)
+        for place in must_visit
+    )
+    return t(
+        lang,
+        "budget_over_must_visit",
+        excess=float(required_cost - budget),
+        currency=currency,
+        places=lines,
+        total=required_cost,
+    )
+
+
 def budget_agent(state):
     # 1. Get requirements from state
     selected_places = state.get("selected_places", [])
@@ -113,16 +142,25 @@ def budget_agent(state):
         _latest_user_message(state.get("messages"))
     )
 
-    def failed(error):
+    lang = state_language(state)
+
+    def failed(error, message_key=None):
+        # `error` is an English diagnostic; the response is translated. Known
+        # failures use their own message; unexpected errors are only shown
+        # verbatim to English users (as before).
         budget_result = {
             "status": "failed",
             "error": error
         }
+        if lang == "en" or message_key is None:
+            response = t(lang, "budget_failed", error=error)
+        else:
+            response = t(lang, message_key)
         return {
             "budget_summary": budget_result,
             "pending_budget_decision": None,
             "requires_user_input": True,
-            "response": f"I couldn't prepare the budget: {error}",
+            "response": response,
             "agent_results": {
                 "budget": budget_result
             }
@@ -135,13 +173,14 @@ def budget_agent(state):
 
         if not selected_places:
             return failed(
-                "No places were selected for this trip. "
-                "Please check the destination, interests, and must-visit places."
+                t("en", "budget_no_places_selected"),
+                "budget_no_places_selected",
             )
 
         if not places:
             return failed(
-                "None of the selected places are available in the database."
+                t("en", "budget_places_unavailable"),
+                "budget_places_unavailable",
             )
 
         # Calculate ticket costs
@@ -183,12 +222,19 @@ def budget_agent(state):
         if requires_user_decision:
             return {
                 "trip_requirements": requirements,
+                "pending_clarification": {"kind": "confirm"},
                 "pending_budget_decision": {
                     "required_amount": float(required_cost),
                     "currency": currency.upper(),
                 },
                 "requires_user_input": True,
-                "response": decision_message,
+                "response": (
+                    decision_message
+                    if lang == "en"
+                    else _over_budget_message(
+                        lang, calculated_places, required_cost, effective_budget, currency.upper()
+                    )
+                ),
                 "agent_results": {
                     "budget": {
                         "status": "failed",

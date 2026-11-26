@@ -11,6 +11,7 @@ from ..agents.budget.agent import budget_agent
 from ..agents.scheduler.agent import scheduler_agent
 from ..agents.validation.agent import validation_agent
 from ..agents.revision.agent import finalize_revision, revision_agent
+from ..i18n import state_language, t
 
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,13 @@ def compose_response(state: RehlaState) -> dict:
 def compose_node(state: RehlaState) -> dict:
     """Finish an active plan revision (keep or roll back), then compose."""
     revision_result = finalize_revision(state)
-    return {**revision_result, **compose_response({**state, **revision_result})}
+    composed = compose_response({**state, **revision_result})
+    result = {**revision_result, **composed}
+    if composed.get("response"):
+        # Keep the assistant's reply in the conversation so the next turn can
+        # read short answers ("Egyptian Civilization", "2") in context.
+        result["messages"] = [{"role": "assistant", "content": composed["response"]}]
+    return result
 
 
 def guard_revision(name, node):
@@ -56,7 +63,7 @@ def guard_revision(name, node):
             logger.exception("Revision failed in the %s stage", name)
             return {
                 "requires_user_input": True,
-                "response": "Something went wrong while updating the plan.",
+                "response": t(state_language(state), "revision_error"),
                 "agent_results": {name: {"status": "error", "error": str(exc)}},
             }
 
@@ -68,6 +75,9 @@ def route_after_orchestrator(state: RehlaState) -> str:
         return "end"
     if state.get("knowledge_question"):
         return "rag"
+    if state.get("workflow_type") == "clarify":
+        # Ambiguous answer to a pending question: just ask the focused question.
+        return "end"
     return _planning_entry(state)
 
 

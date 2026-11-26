@@ -7,6 +7,7 @@ from typing import Iterable, Any
 
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
+from agent.i18n import state_language, t
 from agent.tools.maps_tools import _get_road_matrix
 from agent.tools.places_tools import get_place_by_id
 
@@ -295,19 +296,23 @@ def _trip_dates(requirements: dict[str, Any]) -> tuple[int, date]:
 
 
 def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
+    lang = state_language(state)
     budget_summary = state.get("budget_summary") or {}
     if budget_summary.get("status") == "failed":
-        message = budget_summary.get("error") or "The budget plan is unavailable."
+        # The budget error is an English diagnostic; show it to English users only.
+        message = (
+            budget_summary.get("error") if lang == "en" else None
+        ) or t(lang, "budget_unavailable")
         return {"requires_user_input": True, "response": message, "agent_results": {"scheduler": {"status": "needs_budget"}}}
 
     included = budget_summary.get("included_places") or []
     if not included:
-        return {"requires_user_input": True, "response": "I need budget-approved places before I can create the schedule.", "agent_results": {"scheduler": {"status": "needs_places"}}}
+        return {"requires_user_input": True, "response": t(lang, "schedule_needs_places"), "agent_results": {"scheduler": {"status": "needs_places"}}}
 
     requirements = state.get("trip_requirements") or {}
     hotel = _resolve_hotel(requirements, state)
     if hotel is None:
-        return {"requires_user_input": True, "response": "I need an accommodation location or starting point with coordinates before I can create the schedule.", "agent_results": {"scheduler": {"status": "needs_starting_point"}}}
+        return {"requires_user_input": True, "response": t(lang, "schedule_needs_starting_point"), "agent_results": {"scheduler": {"status": "needs_starting_point"}}}
 
     num_days, start_date = _trip_dates(requirements)
     selected_places = [
@@ -322,7 +327,7 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
     try:
         schedule = solve_from_database(hotel=hotel, selected_places=selected_places, num_days=num_days, start_date=start_date)
     except (ValueError, RuntimeError) as exc:
-        return {"requires_user_input": False, "errors": [*(state.get("errors") or []), {"agent": "scheduler", "message": str(exc)}], "response": f"I couldn't create the schedule: {exc}", "agent_results": {"scheduler": {"status": "error", "message": str(exc)}}}
+        return {"requires_user_input": False, "errors": [*(state.get("errors") or []), {"agent": "scheduler", "message": str(exc)}], "response": t(lang, "schedule_failed", error=exc), "agent_results": {"scheduler": {"status": "error", "message": str(exc)}}}
 
     plan = {
         "hotel": {"latitude": hotel[0], "longitude": hotel[1]},
@@ -354,7 +359,7 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
                 str(place.get("place_id") or place.get("id")): place.get("place_name") or place.get("name")
                 for place in included
             }
-            names = ", ".join(
+            names = t(lang, "list_sep").join(
                 str(place_names.get(place_id) or place_id)
                 for place_id in schedule.dropped
                 if place_id in dropped_must_visit
@@ -364,10 +369,7 @@ def scheduler_agent(state: dict[str, Any]) -> dict[str, Any]:
                 "retry_budget": False,
                 "budget_retries": 0,
 
-                "response": (
-                    f"I couldn't fit these places into the schedule: {names}. "
-                    "Please remove or reconsider one or more must-visit places, or adjust the trip dates."
-                ),
+                "response": t(lang, "schedule_places_dont_fit", names=names),
                 "agent_results": {
                     "scheduler": {
                         "status": "failed",

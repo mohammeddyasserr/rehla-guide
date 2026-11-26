@@ -1,4 +1,6 @@
 from typing import Any
+
+from agent.i18n import join_choices, state_language, t
 from agent.tools.places_tools import (
     get_places,
     match_place_name,
@@ -44,7 +46,10 @@ PLACES_TOOLS_SCHEMA = [
 ]
 
 
-def _clarification_response(clarification_requests: list[dict[str, Any]]) -> str:
+def _clarification_response(
+    clarification_requests: list[dict[str, Any]],
+    lang: str = "en",
+) -> str:
     questions = []
 
     for request in clarification_requests:
@@ -54,22 +59,16 @@ def _clarification_response(clarification_requests: list[dict[str, Any]]) -> str
         ]
 
         if candidate_names:
-            if len(candidate_names) == 1:
-                options = f"'{candidate_names[0]}'"
-            else:
-                options = (
-                    ", ".join(f"'{name}'" for name in candidate_names[:-1])
-                    + f", or '{candidate_names[-1]}'"
-                )
             questions.append(
-                f"What do you mean by '{requested_name}'? "
-                f"Did you mean {options}?"
+                t(
+                    lang,
+                    "place_did_you_mean",
+                    name=requested_name,
+                    options=join_choices(lang, candidate_names),
+                )
             )
         else:
-            questions.append(
-                f"I couldn't find a place matching '{requested_name}'. "
-                "Could you clarify the place name?"
-            )
+            questions.append(t(lang, "place_not_found", name=requested_name))
 
     return "\n".join(questions)
 
@@ -77,6 +76,7 @@ def _clarification_response(clarification_requests: list[dict[str, Any]]) -> str
 def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     """Find requested and recommended places using trip requirements."""
 
+    lang = state_language(state)
     requirements = state.get("trip_requirements") or {}
 
     city = requirements.get("destination")
@@ -139,11 +139,25 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
                 if name not in unresolved_names
             ],
         }
+        question = _clarification_response(clarification_requests, lang)
         return {
             "trip_requirements": updated_requirements,
             "selected_places": selected_places,
             "requires_user_input": True,
-            "response": _clarification_response(clarification_requests),
+            "response": question,
+            # Lets the orchestrator read a short reply as the chosen option.
+            "pending_clarification": {
+                "kind": "choice",
+                "target": "must_visit_places",
+                "question": question,
+                "requests": [
+                    {
+                        "requested_name": request["requested_name"],
+                        "options": [option["name"] for option in request["options"]],
+                    }
+                    for request in clarification_requests
+                ],
+            },
             "agent_results": {
                 "places": {
                     "status": "failed",
@@ -170,17 +184,18 @@ def places_agent(state: dict[str, Any]) -> dict[str, Any]:
     # 3b. Ask for input when nothing matched instead of passing an empty list on.
     if not selected_places:
         interest_text = (
-            ", ".join(str(interest) for interest in interests)
+            t(lang, "list_sep").join(str(interest) for interest in interests)
             if interests
-            else "your interests"
+            else t(lang, "your_interests")
         )
         return {
             "selected_places": [],
             "requires_user_input": True,
-            "response": (
-                f"I couldn't find places in {city or 'your destination'} "
-                f"matching {interest_text}. Could you name specific places "
-                "you'd like to visit, or choose different interests?"
+            "response": t(
+                lang,
+                "no_places_for_interests",
+                city=city or t(lang, "your_destination"),
+                interests=interest_text,
             ),
             "agent_results": {
                 "places": {
