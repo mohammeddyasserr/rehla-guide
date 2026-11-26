@@ -1,17 +1,15 @@
 ################## for fastapi #########################
-import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from openai import OpenAI
 from config.settings import settings
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from database import get_db
 
 # apis global instances to avoid reloading issues
-from services.api_keys_rotator import APIKeyResponse, APIKeysRotator
+from services.api_keys_rotator import APIKeyResponse, APIKeysRotator, GroqClientRotator
 from rag.embeddings import LocalEmbedder
 ################## tools testing #####################################
 from agent.tools.rag_tool import rag_tool
@@ -26,16 +24,14 @@ from agent.graph.main_graph import create_graph
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    groq_api_key = os.getenv("GROQ_API_KEY")
-    if not groq_api_key:
-        raise RuntimeError("GROQ_API_KEY is not configured.")
-
-    groq_client = OpenAI(
-        api_key=groq_api_key,
-        base_url="https://api.groq.com/openai/v1",
-    )
+    groq_client_rotator = GroqClientRotator(api_keys_rotator.api_keys)
+    app.state.groq_client_rotator = groq_client_rotator
     with get_checkpointer() as checkpointer:
-        app.state.chat_graph = create_graph(checkpointer, groq_client, app.state.global_embedder)
+        app.state.chat_graph = create_graph(
+            checkpointer,
+            groq_client_rotator,
+            app.state.global_embedder,
+        )
         yield
 
 

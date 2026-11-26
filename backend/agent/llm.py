@@ -8,6 +8,11 @@ from pydantic import BaseModel
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
+def _client_for_invocation(groq_client):
+    get_next_client = getattr(groq_client, "get_next_client", None)
+    return get_next_client() if callable(get_next_client) else groq_client
+
+
 def _strict_json_schema(schema: dict) -> dict:
     """Make a Pydantic JSON Schema compatible with strict structured output."""
     def normalize(node):
@@ -81,7 +86,7 @@ def _json_fallback(
         },
         {"role": "user", "content": user_message},
     ]
-    response = groq_client.chat.completions.create(
+    response = _client_for_invocation(groq_client).chat.completions.create(
         model="openai/gpt-oss-120b",
         messages=messages,
         max_tokens=max_tokens,
@@ -131,7 +136,7 @@ def ask(
 
     if tools:
         for _ in range(max_tool_rounds):
-            response = groq_client.chat.completions.create(
+            response = _client_for_invocation(groq_client).chat.completions.create(
                 model="qwen/qwen3.8-27b",
                 messages=messages,
                 tools=tools,
@@ -179,7 +184,7 @@ def ask(
 
     for attempt in range(attempts):
         try:
-            response = groq_client.chat.completions.create(
+            response = _client_for_invocation(groq_client).chat.completions.create(
                 model="qwen/qwen3.8-27b",
                 messages=messages,
                 max_tokens=max_tokens,

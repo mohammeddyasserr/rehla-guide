@@ -26,6 +26,7 @@ class ChatResponse(BaseModel):
     message: str
     requires_user_input: bool
     trip_plan: dict | None = None
+    apis_used: list[str] = Field(default_factory=list)
 
 
 class ChatMessageResponse(BaseModel):
@@ -79,17 +80,19 @@ def send_message(
     )
     db.commit()
 
+    groq_client_rotator = request.app.state.groq_client_rotator
     try:
-        result = request.app.state.chat_graph.invoke(
-            {"messages": [{"role": "user", "content": payload.message}]},
-            config={"configurable": {"thread_id": str(thread_id)}},
-        )
-    except Exception as exc:
-        logger.exception("Chat graph invocation failed for thread %s", thread_id)
+        with groq_client_rotator.track_usage() as apis_used:
+            result = request.app.state.chat_graph.invoke(
+                {"messages": [{"role": "user", "content": payload.message}]},
+                config={"configurable": {"thread_id": str(thread_id)}},
+            )
+    except Exception:
+        logger.error("Chat graph invocation failed for thread %s", thread_id)
         raise HTTPException(
             status_code=502,
             detail="The trip assistant could not process this message.",
-        ) from exc
+        )
 
     assistant_message = result.get("response") or "Your trip plan is ready."
     db.add(
@@ -107,7 +110,7 @@ def send_message(
         message=assistant_message,
         requires_user_input=bool(result.get("requires_user_input")),
         trip_plan=result.get("trip_plan"),
-        budget_summary=result.get("budget_summary")
+        apis_used=list(dict.fromkeys(apis_used)),
     )
 
 

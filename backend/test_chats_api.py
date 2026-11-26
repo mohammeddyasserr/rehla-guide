@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from uuid import UUID
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
@@ -27,6 +28,12 @@ class FakeChatGraph:
         }
 
 
+class FakeGroqClientRotator:
+    @contextmanager
+    def track_usage(self):
+        yield ["groq_api_1"]
+
+
 class ChatApiTests(unittest.TestCase):
     def setUp(self):
         engine = create_engine(
@@ -45,6 +52,7 @@ class ChatApiTests(unittest.TestCase):
         app = FastAPI()
         graph = FakeChatGraph()
         app.state.chat_graph = graph
+        app.state.groq_client_rotator = FakeGroqClientRotator()
         request = Request({"type": "http", "app": app})
 
         first = send_message(
@@ -60,6 +68,8 @@ class ChatApiTests(unittest.TestCase):
 
         self.assertIsInstance(first.chat_id, UUID)
         self.assertEqual(second.chat_id, first.chat_id)
+        self.assertEqual(first.apis_used, ["groq_api_1"])
+        self.assertEqual(second.apis_used, ["groq_api_1"])
         self.assertEqual(
             [call["configurable"]["thread_id"] for call in graph.configs],
             [str(first.chat_id), str(first.chat_id)],
