@@ -331,7 +331,7 @@ class TokenVerifierConfigTests(unittest.TestCase):
     def test_missing_project_url_fails_fast(self):
         auth.get_token_verifier.cache_clear()
         self.addCleanup(auth.get_token_verifier.cache_clear)
-        with patch.dict(os.environ, {"SUPABASE_PROJECT_URL": ""}):
+        with patch.dict(os.environ, {"SUPABASE_URL": ""}):
             with self.assertRaises(RuntimeError):
                 auth.get_token_verifier()
 

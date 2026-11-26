@@ -4,7 +4,7 @@ Access tokens come from `Authorization: Bearer <token>` and are verified
 locally against Supabase Auth:
 
 * Asymmetric signing keys (RS256/ES256, the Supabase default for new
-  projects) are fetched from `<SUPABASE_PROJECT_URL>/auth/v1/.well-known/jwks.json`.
+  projects) are fetched from `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`.
 * Projects still on the legacy shared secret (HS256) must set
   `SUPABASE_JWT_SECRET`; without it HS256 tokens are rejected.
 
@@ -67,7 +67,7 @@ class SupabaseTokenVerifier:
         project_url = (project_url or "").rstrip("/")
         if not project_url.startswith("https://"):
             raise RuntimeError(
-                "SUPABASE_PROJECT_URL must be the Supabase project URL "
+                "SUPABASE_URL must be the Supabase project URL "
                 "(https://<project-ref>.supabase.co), not a Postgres connection string."
             )
         self.issuer = f"{project_url}/auth/v1"
@@ -125,10 +125,10 @@ class SupabaseTokenVerifier:
 
 @lru_cache(maxsize=1)
 def get_token_verifier() -> SupabaseTokenVerifier:
-    project_url = os.getenv("SUPABASE_PROJECT_URL", "")
+    project_url = os.getenv("SUPABASE_URL", "")
     if not project_url:
         raise RuntimeError(
-            "SUPABASE_PROJECT_URL is not configured; it is required to verify "
+            "SUPABASE_URL is not configured; it is required to verify "
             "Supabase access tokens for the chat API."
         )
     return SupabaseTokenVerifier(
