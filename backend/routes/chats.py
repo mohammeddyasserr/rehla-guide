@@ -5,16 +5,21 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from agent.i18n import detect_language, normalize_language, t
 from database import get_db
 from models.chat import ChatMessage, ChatThread
+from services.auth import AuthenticatedUser, require_chat_user
 
 
 logger = logging.getLogger(__name__)
+# Every chat endpoint requires a verified Supabase user whose application
+# role (app_metadata.role) is exactly "user".
 router = APIRouter(prefix="/chats", tags=["chats"])
+
+_PREVIEW_LENGTH = 200
 
 
 class ChatRequest(BaseModel):
@@ -41,6 +46,22 @@ class ChatMessageResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ChatSummaryResponse(BaseModel):
+    chat_id: UUID
+    created_at: datetime
+    updated_at: datetime
+    last_message_role: Literal["user", "assistant"] | None = None
+    last_message_preview: str | None = None
+
+
+def _owned_thread(db: Session, chat_id: UUID, user: AuthenticatedUser) -> ChatThread:
+    """The caller's thread, or 404 (also for other users' and legacy threads)."""
+    thread = db.get(ChatThread, chat_id)
+    if thread is None or thread.owner_id != user.user_id:
+        raise HTTPException(status_code=404, detail="Chat was not found.")
+    return thread
+
+
 def _next_message_timestamp(db: Session, thread_id: UUID) -> datetime:
     latest = (
         db.query(func.max(ChatMessage.created_at))
@@ -60,15 +81,16 @@ def send_message(
     payload: ChatRequest,
     request: Request,
     db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_chat_user),
 ) -> ChatResponse:
-    thread_id = payload.chat_id or uuid4()
-    thread = db.get(ChatThread, thread_id)
-
-    if payload.chat_id and thread is None:
-        raise HTTPException(status_code=404, detail="Chat was not found.")
-
-    if thread is None:
-        thread = ChatThread(thread_id=thread_id)
+    if payload.chat_id:
+        # Ownership is verified before the graph runs: its checkpoint is keyed
+        # by the chat id, so another user's id must never reach it.
+        thread = _owned_thread(db, payload.chat_id, user)
+        thread_id = thread.thread_id
+    else:
+        thread_id = uuid4()
+        thread = ChatThread(thread_id=thread_id, owner_id=user.user_id)
         db.add(thread)
         db.flush()
 
@@ -119,14 +141,68 @@ def send_message(
     )
 
 
+@router.get("", response_model=list[ChatSummaryResponse])
+def list_chats(
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_chat_user),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> list[ChatSummaryResponse]:
+    """The caller's chats, most recently updated first, with a last-message preview."""
+    threads = (
+        db.query(ChatThread)
+        .filter(ChatThread.owner_id == user.user_id)
+        .order_by(ChatThread.updated_at.desc(), ChatThread.thread_id.desc())
+        .limit(limit)
+        .all()
+    )
+    if not threads:
+        return []
+
+    ranked = (
+        select(
+            ChatMessage.thread_id,
+            ChatMessage.role,
+            ChatMessage.content,
+            func.row_number()
+            .over(
+                partition_by=ChatMessage.thread_id,
+                order_by=(ChatMessage.created_at.desc(), ChatMessage.id.desc()),
+            )
+            .label("rank"),
+        )
+        .where(ChatMessage.thread_id.in_([thread.thread_id for thread in threads]))
+        .subquery()
+    )
+    latest = {
+        row.thread_id: row
+        for row in db.execute(
+            select(ranked.c.thread_id, ranked.c.role, ranked.c.content).where(ranked.c.rank == 1)
+        )
+    }
+
+    summaries = []
+    for thread in threads:
+        last = latest.get(thread.thread_id)
+        summaries.append(
+            ChatSummaryResponse(
+                chat_id=thread.thread_id,
+                created_at=thread.created_at,
+                updated_at=thread.updated_at,
+                last_message_role=last.role if last else None,
+                last_message_preview=last.content[:_PREVIEW_LENGTH] if last else None,
+            )
+        )
+    return summaries
+
+
 @router.get("/{chat_id}/messages", response_model=list[ChatMessageResponse])
 def get_chat_messages(
     chat_id: UUID,
     db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_chat_user),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[ChatMessageResponse]:
-    if db.get(ChatThread, chat_id) is None:
-        raise HTTPException(status_code=404, detail="Chat was not found.")
+    _owned_thread(db, chat_id, user)
 
     messages = (
         db.query(ChatMessage)

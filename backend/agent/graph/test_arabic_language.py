@@ -323,7 +323,12 @@ class ChatApiLanguageTests(unittest.TestCase):
         app = FastAPI()
         app.state.chat_graph = Graph()
         app.state.groq_client_rotator = Rotator()
-        response = send_message(ChatRequest(message="نعم"), Request({"type": "http", "app": app}), db)
+        from uuid import uuid4
+
+        from services.auth import AuthenticatedUser
+
+        user = AuthenticatedUser(user_id=uuid4(), claims={"app_metadata": {"role": "user"}})
+        response = send_message(ChatRequest(message="نعم"), Request({"type": "http", "app": app}), db, user)
         self.assertEqual(response.response_language, "ar")
         self.assertEqual(response.message, "خطة رحلتك جاهزة.")
 

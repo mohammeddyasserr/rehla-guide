@@ -10,6 +10,7 @@ from database import get_db
 
 # apis global instances to avoid reloading issues
 from services.api_keys_rotator import APIKeyResponse, APIKeysRotator, GroqClientRotator
+from services.auth import get_token_verifier
 from rag.embeddings import LocalEmbedder
 ################## tools testing #####################################
 from agent.tools.rag_tool import rag_tool
@@ -24,6 +25,8 @@ from agent.graph.main_graph import create_graph
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail fast if Supabase Auth is not configured: the chat API requires it.
+    get_token_verifier()
     groq_client_rotator = GroqClientRotator(api_keys_rotator.api_keys)
     app.state.groq_client_rotator = groq_client_rotator
     with get_checkpointer() as checkpointer:
