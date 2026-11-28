@@ -1,6 +1,12 @@
-# Rehla Guide
+# RehlaAI — Egypt AI Tourism Guide 🇪🇬
 
-Full-stack travel planning application with a React frontend and FastAPI backend.
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
+![Groq](https://img.shields.io/badge/LLM-Groq-F55036?logo=groq&logoColor=white)
+
+Full-stack AI tourism guide for Egypt, with a React frontend and FastAPI backend.
 
 ## Run locally
 
