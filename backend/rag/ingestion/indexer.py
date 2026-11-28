@@ -102,6 +102,11 @@ class KBIndexer:
 
         return stats
 
+    def delete_source(self, source_file: str) -> None:
+        """Remove all indexed chunks belonging to one PDF source."""
+        self.store.delete(where={"source_file": source_file})
+        self.sparse_index.refresh()
+
     # ------------------------------------------------------------------
     def load_sparse_index(self) -> SparseIndex:
         """Return the current sparse index."""

@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-CHROMA_PERSIST_DIRECTORY = "/rag"
+CHROMA_PERSIST_DIRECTORY = str(Path(__file__).resolve().parent)
 CHROMA_COLLECTION_NAME = "rehlai_knowledge"
 INGEST_MANIFEST_NAME = "ingest_manifest.json"
 
@@ -151,6 +151,12 @@ class ChromaStore:
             stored = end
         logger.info("Upserted %d documents into '%s'", stored, self.collection_name)
         return stored
+
+    def delete(self, *, where: Optional[Dict[str, Any]] = None, ids: Optional[List[str]] = None) -> None:
+        """Delete indexed documents by metadata filter or explicit IDs."""
+        if (where is None) == (ids is None):
+            raise ValueError("Provide exactly one of where or ids.")
+        self.get_collection().delete(where=where, ids=ids)
 
     # ------------------------------------------------------------------
     def query(
