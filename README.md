@@ -13,23 +13,26 @@ python -m uvicorn main:app --app-dir backend --reload --port 8000
 
 The API is available at `http://localhost:8000`.
 
-Configure these in the backend environment (`backend/.env`, see `backend/.env.example`) before starting the API:
+Configure these in `backend/.env` using `backend/.env.example` as a template:
 
 | Variable | Purpose |
 |---|---|
-| `GROQ_API_KEY` | LLM access. |
-| `DATABASE_URL` | PostgreSQL connection string (Supabase database). Stores chat records **and** is used by the LangGraph checkpointer. |
-| `SUPABASE_PROJECT_URL` | Supabase **project URL** (`https://<project-ref>.supabase.co`) used to verify Auth access tokens. Not a Postgres connection string. Required: the API refuses to start without it. |
-| `SUPABASE_JWT_SECRET` | Optional. Only for projects that still sign tokens with the legacy shared JWT secret (HS256). Projects using asymmetric JWT signing keys (default for new projects) don't need it; keys are fetched from `<SUPABASE_PROJECT_URL>/auth/v1/.well-known/jwks.json`. |
-| `SUPABASE_URL` | Supabase project URL used by knowledge-base document uploads (`rag/ingestion`). |
+| `GROQ_API_KEY` | API key for LLM-backed planning. |
+| `DATABASE_URL` | PostgreSQL connection string for the Supabase database. Stores chat records and LangGraph checkpoints. |
+| `SUPABASE_URL` | Supabase project URL (`https://<project-ref>.supabase.co`), used by backend Auth and Storage operations. This is not a Postgres connection string. Required for auth token verification. |
+| `SUPABASE_ANON_KEY` | Public Supabase key used by the backend to sign users in. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key used for account creation and privileged Storage operations. Never expose it to the frontend. |
+| `SUPABASE_JWT_SECRET` | Optional. Needed only for projects using legacy HS256-signed tokens. Newer asymmetric signing keys are fetched from `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`. |
+| `DOCS` | Public URL of the Supabase Storage bucket used for place documents. Required for document listing and uploads. |
+| `CORS_ORIGINS` | Optional comma-separated list of allowed frontend origins. Defaults to `http://localhost:5173`. |
 
-Never put a Supabase service-role key or `SUPABASE_JWT_SECRET` in frontend code or `VITE_*` variables. The frontend only needs the project URL and the public anon key to sign users in.
+Keep all Supabase keys and `SUPABASE_JWT_SECRET` in the backend environment. The frontend talks to the backend API and does not need Supabase credentials.
 
 ### Authentication and roles
 
 Every chat endpoint requires `Authorization: Bearer <Supabase access token>` (the `access_token` of the signed-in user's Supabase session).
 
-- The token is verified against Supabase Auth: signature, expiry, issuer (`<SUPABASE_PROJECT_URL>/auth/v1`), audience (`authenticated`), a user id in `sub`, and Supabase's `role` claim `authenticated`. Missing or invalid tokens get **401**.
+- The token is verified against Supabase Auth: signature, expiry, issuer (`<SUPABASE_URL>/auth/v1`), audience (`authenticated`), a user id in `sub`, and Supabase's `role` claim `authenticated`. Missing or invalid tokens get **401**.
 - Access also requires the **application role `user`**, read only from the verified `app_metadata.role` claim. Accounts without it get **403**. `user_metadata` (editable by the user), request fields, and Supabase's built-in `role` claim (always `authenticated` for signed-in users) are never used as the application role.
 
 Required Supabase configuration: `app_metadata` can only be written with the service role / admin API, so assign the role server-side. In the Supabase SQL editor:
@@ -66,6 +69,30 @@ All endpoints need a valid token and the `user` application role. Chats belong t
 
 The owner is always taken from the verified token, never from the request.
 
+### Admin place API
+
+Both endpoints require an access token whose verified `app_metadata.role` is `admin`. Create a place with `POST /admin/places` using a JSON request body. Upload one or more PDFs separately with `POST /admin/places/{place_id}/documents` using multipart form data and repeated `files` fields. The upload endpoint stores each PDF in Supabase Storage, indexes it, and appends its filename to the place's `documents` field. Omit closed weekdays from `opening_hours`.
+
+Example `place_data` value:
+
+```json
+{
+  "name": "Cairo Tower",
+  "description": "Observation tower overlooking Cairo.",
+  "city": "Cairo",
+  "address": "Zamalek, Cairo",
+  "category": {"main": "Entertainment", "subcategories": ["Landmark", "Observation Deck"]},
+  "latitude": 30.0454,
+  "longitude": 31.2247,
+  "ticket_price": {"egyptian_adult": {"amount": 100, "currency": "EGP"}},
+  "opening_hours": {"monday": {"open": "09:00", "close": "17:00"}},
+  "is_active": true,
+  "average_visit": 60
+}
+```
+
+Place creation does not upload documents. For a document upload, the place's filenames are committed only after every supplied PDF has uploaded and indexed. On failure, the API rolls back the database transaction and attempts to remove completed uploads and index entries.
+
 ### Database migration (chat ownership)
 
 The project has no migration tool; chat tables live in the Supabase database behind `DATABASE_URL`. Apply `backend/migrations/001_chat_thread_owner.sql` once in the Supabase SQL editor (or with `psql "$DATABASE_URL" -f backend/migrations/001_chat_thread_owner.sql`). It is idempotent and:
@@ -81,8 +108,9 @@ The script also contains a commented, recommended step that enables Row Level Se
 
 ```bash
 cd frontend
+cp .env.example .env.local
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+The example leaves `VITE_API_URL` empty so Vite proxies API requests to `http://localhost:8000` during development. Set it to the backend's base URL when the frontend and API are deployed separately. Open `http://localhost:5173`.

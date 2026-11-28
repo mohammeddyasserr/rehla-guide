@@ -230,8 +230,37 @@ class ChatOwnershipTests(ChatApiTestCase):
 
         limited = self.client.get("/chats?limit=1", headers=bearer(make_token())).json()
         self.assertEqual([chat["chat_id"] for chat in limited], [str(newer.thread_id)])
+        next_page = self.client.get("/chats?limit=1&offset=1", headers=bearer(make_token())).json()
+        self.assertEqual([chat["chat_id"] for chat in next_page], [str(older.thread_id)])
         for bad in ("0", "101"):
             self.assertEqual(self.client.get(f"/chats?limit={bad}", headers=bearer(make_token())).status_code, 422)
+        self.assertEqual(self.client.get("/chats?offset=-1", headers=bearer(make_token())).status_code, 422)
+
+    def test_user_cannot_list_another_users_chats(self):
+        base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        self.add_thread(USER_A, base, [("user", "A private chat")])
+        self.add_thread(USER_B, base, [("user", "B private chat")])
+
+        response = self.client.get(
+            f"/chats?user_id={USER_B}",
+            headers=bearer(make_token(user_id=USER_A)),
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_can_list_chats_for_selected_user(self):
+        base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        thread_a = self.add_thread(USER_A, base, [("user", "A private chat")])
+        thread_b = self.add_thread(USER_B, base, [("user", "B private chat")])
+
+        response = self.client.get(
+            f"/chats?user_id={USER_B}",
+            headers=bearer(make_token(user_id=USER_A, app_role="admin")),
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([chat["chat_id"] for chat in response.json()], [str(thread_b.thread_id)])
+        self.assertNotEqual(response.json()[0]["chat_id"], str(thread_a.thread_id))
 
     def test_messages_only_for_owner_with_ordering_and_limit(self):
         base = datetime(2026, 11, 1, tzinfo=timezone.utc)

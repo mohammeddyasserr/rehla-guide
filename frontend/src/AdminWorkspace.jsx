@@ -1,0 +1,416 @@
+import { useEffect, useState } from 'react'
+import { apiRequest, getErrorMessage } from './api.js'
+
+const emptyPlace = {
+  name: '', city: '', description: '', address: '', categoryMain: '', categorySubs: '',
+  latitude: '', longitude: '', averageVisit: '', isActive: true, ticketPrice: '{}',
+  openingHours: '{}', documents: [],
+}
+
+function placeToForm(place) {
+  return {
+    name: place.name || '',
+    city: place.city || '',
+    description: place.description || '',
+    address: place.address || '',
+    categoryMain: place.category?.main || '',
+    categorySubs: (place.category?.subcategories || []).join(', '),
+    latitude: place.latitude ?? '',
+    longitude: place.longitude ?? '',
+    averageVisit: place.average_visit ?? '',
+    isActive: place.is_active,
+    ticketPrice: JSON.stringify(place.ticket_price || {}, null, 2),
+    openingHours: JSON.stringify(place.opening_hours || {}, null, 2),
+    documents: place.documents || [],
+  }
+}
+
+function optionalNumber(value) {
+  return value === '' ? null : Number(value)
+}
+
+export default function AdminWorkspace({ session, onSignOut }) {
+  const [places, setPlaces] = useState([])
+  const [loadingPlaces, setLoadingPlaces] = useState(true)
+  const [selectedPlace, setSelectedPlace] = useState(null)
+  const [form, setForm] = useState(emptyPlace)
+  const [loadingPlace, setLoadingPlace] = useState(false)
+  const [savingPlace, setSavingPlace] = useState(false)
+  const [deletingPlace, setDeletingPlace] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [deletingDocument, setDeletingDocument] = useState(null)
+  const [placeError, setPlaceError] = useState('')
+  const [placeNotice, setPlaceNotice] = useState('')
+  const [adminDialogOpen, setAdminDialogOpen] = useState(false)
+  const [adminError, setAdminError] = useState('')
+  const [adminNotice, setAdminNotice] = useState('')
+  const [creatingAdmin, setCreatingAdmin] = useState(false)
+
+  async function loadPlaces() {
+    setLoadingPlaces(true)
+    try {
+      setPlaces(await apiRequest('/admin/places', { token: session.access_token }))
+    } catch (error) {
+      setPlaceError(getErrorMessage(error))
+    } finally {
+      setLoadingPlaces(false)
+    }
+  }
+
+  useEffect(() => {
+    loadPlaces()
+  }, [session.access_token])
+
+  async function openPlace(placeSummary) {
+    setSelectedPlace(placeSummary)
+    setPlaceError('')
+    setPlaceNotice('')
+    setLoadingPlace(true)
+    try {
+      const details = await apiRequest(`/admin/places/${placeSummary.id}`, { token: session.access_token })
+      setSelectedPlace(details)
+      setForm(placeToForm(details))
+    } catch (error) {
+      setPlaceError(getErrorMessage(error))
+    } finally {
+      setLoadingPlace(false)
+    }
+  }
+
+  function closePlace() {
+    setSelectedPlace(null)
+    setPlaceError('')
+    setPlaceNotice('')
+  }
+
+  function updateField(event) {
+    const { name, value, checked, type } = event.target
+    setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
+  }
+
+  async function savePlace(event) {
+    event.preventDefault()
+    setPlaceError('')
+    setPlaceNotice('')
+    let ticketPrice
+    let openingHours
+    try {
+      ticketPrice = JSON.parse(form.ticketPrice)
+      openingHours = JSON.parse(form.openingHours)
+      if (!ticketPrice || Array.isArray(ticketPrice) || typeof ticketPrice !== 'object') throw new Error('Ticket prices must be a JSON object.')
+      if (!openingHours || Array.isArray(openingHours) || typeof openingHours !== 'object') throw new Error('Opening hours must be a JSON object.')
+    } catch (error) {
+      setPlaceError(`Check the JSON fields: ${getErrorMessage(error)}`)
+      return
+    }
+
+    setSavingPlace(true)
+    try {
+      const updated = await apiRequest(`/admin/places/${selectedPlace.id}`, {
+        method: 'PATCH',
+        token: session.access_token,
+        body: {
+          name: form.name,
+          city: form.city,
+          description: form.description || null,
+          address: form.address || null,
+          category: {
+            main: form.categoryMain,
+            subcategories: form.categorySubs.split(',').map((item) => item.trim()).filter(Boolean),
+          },
+          latitude: optionalNumber(form.latitude),
+          longitude: optionalNumber(form.longitude),
+          average_visit: optionalNumber(form.averageVisit),
+          is_active: form.isActive,
+          ticket_price: ticketPrice,
+          opening_hours: openingHours,
+        },
+      })
+      setSelectedPlace(updated)
+      setForm(placeToForm(updated))
+      setPlaceNotice('Place information updated.')
+      await loadPlaces()
+    } catch (error) {
+      setPlaceError(getErrorMessage(error))
+    } finally {
+      setSavingPlace(false)
+    }
+  }
+
+  async function deleteDocument(filename) {
+    if (!window.confirm(`Delete “${filename}” from this place?`)) return
+    if (uploading || deletingDocument) return
+    setDeletingDocument(filename)
+    setPlaceError('')
+    setPlaceNotice('')
+    try {
+      await apiRequest(`/admin/places/${selectedPlace.id}/documents/${encodeURIComponent(filename)}`, {
+        method: 'DELETE', token: session.access_token,
+      })
+      const updated = await apiRequest(`/admin/places/${selectedPlace.id}`, { token: session.access_token })
+      setSelectedPlace(updated)
+      setForm(placeToForm(updated))
+      setPlaceNotice('PDF removed.')
+    } catch (error) {
+      setPlaceError(getErrorMessage(error))
+    } finally {
+      setDeletingDocument(null)
+    }
+  }
+
+  async function createAdmin(event) {
+    event.preventDefault()
+    setAdminError('')
+    setAdminNotice('')
+    const adminForm = event.currentTarget
+    const formData = new FormData(adminForm)
+    setCreatingAdmin(true)
+    try {
+      const result = await apiRequest('/auth/admin/users', {
+        method: 'POST',
+        token: session.access_token,
+        body: {
+          name: formData.get('name'),
+          email: formData.get('email'),
+          password: formData.get('password'),
+        },
+      })
+      setAdminNotice(`Admin account created for ${result.user.email}.`)
+      setAdminDialogOpen(false)
+      adminForm.reset()
+    } catch (error) {
+      setAdminError(getErrorMessage(error))
+    } finally {
+      setCreatingAdmin(false)
+    }
+  }
+
+  async function deletePlace() {
+    if (deletingPlace || savingPlace || uploading || deletingDocument) return
+    if (!window.confirm(`Delete “${form.name || selectedPlace.name}” permanently?`)) return
+
+    setDeletingPlace(true)
+    setPlaceError('')
+    setPlaceNotice('')
+    try {
+      await apiRequest(`/admin/places/${selectedPlace.id}`, {
+        method: 'DELETE',
+        token: session.access_token,
+      })
+      await loadPlaces()
+      closePlace()
+    } catch (error) {
+      setPlaceError(getErrorMessage(error))
+    } finally {
+      setDeletingPlace(false)
+    }
+  }
+
+  return (
+    <main className="admin-shell">
+      <header className="admin-topbar">
+        <a className="wordmark" href="/" aria-label="Rehla Guide home">rehla<span>.</span></a>
+        <div className="admin-topbar-actions">
+          <span className="role-label">ADMIN</span>
+          <span className="admin-identity">{session.user.name || session.user.email}</span>
+          <button className="quiet-button" type="button" onClick={onSignOut}>Sign out</button>
+        </div>
+      </header>
+
+      <section className="admin-content">
+        <div className="admin-heading-row">
+          <div>
+            <p className="eyebrow">REHLA GUIDE / CONTENT</p>
+            <h1>Places</h1>
+            <p className="admin-subtitle">Manage destination details and their knowledge documents.</p>
+          </div>
+          <button className="secondary-button" type="button" onClick={() => {
+            setAdminDialogOpen(true)
+            setAdminError('')
+            setAdminNotice('')
+          }}>Add an admin</button>
+        </div>
+
+        {adminNotice && <p className="notice" role="status">{adminNotice}</p>}
+        {placeError && !selectedPlace && <p className="error-message" role="alert">{placeError}</p>}
+        <div className="place-list-heading"><span>PLACE</span><span>CITY</span></div>
+        <div className="place-list" aria-live="polite">
+          {loadingPlaces && <p className="muted-copy">Loading places...</p>}
+          {!loadingPlaces && places.length === 0 && !placeError && <p className="empty-admin">No places have been added yet.</p>}
+          {places.map((place) => (
+            <button className="place-row" type="button" key={place.id} onClick={() => openPlace(place)}>
+              <span className="place-name">{place.name}</span>
+              <span className="place-city">{place.city}</span>
+              <span className="row-arrow" aria-hidden="true">↗</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {selectedPlace && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) closePlace()
+        }}>
+          <section className="place-modal" role="dialog" aria-modal="true" aria-labelledby="place-modal-title">
+            <header className="modal-header">
+              <div><p className="eyebrow">PLACE DETAILS</p><h2 id="place-modal-title">{loadingPlace ? 'Loading place...' : form.name || selectedPlace.name}</h2></div>
+              <button className="icon-close" type="button" onClick={closePlace} aria-label="Close place details">×</button>
+            </header>
+            {loadingPlace ? <p className="center-status">Loading place information...</p> : (
+              <form className="place-form" onSubmit={savePlace}>
+                {placeError && <p className="error-message" role="alert">{placeError}</p>}
+                {placeNotice && <p className="notice" role="status">{placeNotice}</p>}
+                <div className="form-grid">
+                  <label>Place name<input name="name" value={form.name} onChange={updateField} required maxLength={200} /></label>
+                  <label>City<input name="city" value={form.city} onChange={updateField} required maxLength={100} /></label>
+                  <label className="full-width">Description<textarea name="description" value={form.description} onChange={updateField} rows={3} /></label>
+                  <label className="full-width">Address<input name="address" value={form.address} onChange={updateField} /></label>
+                  <label>Category<input name="categoryMain" value={form.categoryMain} onChange={updateField} required /></label>
+                  <label>Subcategories<input name="categorySubs" value={form.categorySubs} onChange={updateField} placeholder="Museum, Historic site" /></label>
+                  <label>Latitude<input name="latitude" type="number" step="any" value={form.latitude} onChange={updateField} /></label>
+                  <label>Longitude<input name="longitude" type="number" step="any" value={form.longitude} onChange={updateField} /></label>
+                  <label>Average visit (minutes)<input name="averageVisit" type="number" min="1" value={form.averageVisit} onChange={updateField} /></label>
+                  <label className="active-toggle"><input name="isActive" type="checkbox" checked={form.isActive} onChange={updateField} /> Active place</label>
+                  <label className="full-width">Ticket prices (JSON)<textarea className="json-field" name="ticketPrice" value={form.ticketPrice} onChange={updateField} rows={5} spellCheck="false" /></label>
+                  <label className="full-width">Opening hours (JSON)<textarea className="json-field" name="openingHours" value={form.openingHours} onChange={updateField} rows={5} spellCheck="false" /></label>
+                </div>
+                <div className="form-actions">
+                  <button
+                    className="danger-button"
+                    type="button"
+                    onClick={deletePlace}
+                    disabled={deletingPlace || savingPlace || uploading || Boolean(deletingDocument)}
+                  >
+                    {deletingPlace ? 'Deleting place...' : 'Delete place'}
+                  </button>
+                  <button
+                    className="primary-button"
+                    type="submit"
+                    disabled={savingPlace || deletingPlace || uploading || Boolean(deletingDocument)}
+                  >
+                    {savingPlace ? 'Updating...' : 'Update place'}
+                  </button>
+                </div>
+                <section className="documents-section" aria-labelledby="documents-title">
+                  <div className="documents-heading">
+                    <div><p className="eyebrow">KNOWLEDGE BASE</p><h3 id="documents-title">PDF documents</h3></div>
+                    <span className="document-count">{form.documents.length}</span>
+                  </div>
+                  {form.documents.length ? (
+                    <ul className="document-list" aria-busy={Boolean(deletingDocument)}>
+                      {form.documents.map((filename) => {
+                        const displayName = filename.split('/').pop()
+                        const isDeleting = deletingDocument === displayName
+                        return (
+                          <li key={filename}>
+                            <span className="pdf-mark" aria-hidden="true">PDF</span>
+                            <span className="document-name">{displayName}</span>
+                            {isDeleting && <span className="document-status" role="status">Deleting...</span>}
+                            <button
+                              className="remove-button"
+                              type="button"
+                              onClick={() => deleteDocument(displayName)}
+                              aria-label={`Delete ${filename}`}
+                              disabled={Boolean(deletingDocument) || uploading}
+                            >
+                              {isDeleting ? 'Deleting...' : 'Delete'}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  ) : <p className="muted-copy no-documents">No PDF documents for this place.</p>}
+                  <div className="upload-row" aria-busy={uploading}>
+                    <label className={`file-picker${uploading || deletingDocument ? ' is-disabled' : ''}`}>
+                      {uploading ? 'Uploading...' : 'Upload PDF files'}
+                      <input
+                        name="files"
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        multiple
+                        disabled={uploading || Boolean(deletingDocument)}
+                        onChange={async (event) => {
+                          const files = event.currentTarget.files
+                          if (!files?.length) return
+
+                          const selectedFiles = Array.from(files)
+                          const invalidFile = selectedFiles.find(
+                            (file) => !file.name.toLowerCase().endsWith('.pdf')
+                          )
+                          if (invalidFile) {
+                            setPlaceError(`Only PDF files are allowed: ${invalidFile.name}`)
+                            event.currentTarget.value = ''
+                            return
+                          }
+
+                          const body = new FormData()
+                          for (const file of selectedFiles) body.append('files', file)
+
+                          setUploading(true)
+                          setPlaceError('')
+                          setPlaceNotice('')
+                          try {
+                            const uploadResult = await apiRequest(
+                              `/admin/places/${selectedPlace.id}/documents`,
+                              { method: 'POST', token: session.access_token, body }
+                            )
+
+                            setForm((current) => ({
+                              ...current,
+                              documents: uploadResult.documents || current.documents,
+                            }))
+                            setPlaceNotice('PDF files uploaded and indexed.')
+
+                            try {
+                              const updated = await apiRequest(
+                                `/admin/places/${selectedPlace.id}`,
+                                { token: session.access_token }
+                              )
+                              setSelectedPlace(updated)
+                              setForm(placeToForm(updated))
+                            } catch {
+                              setSelectedPlace((current) => ({
+                                ...current,
+                                documents: uploadResult.documents || current.documents,
+                              }))
+                            }
+                          } catch (error) {
+                            setPlaceError(getErrorMessage(error))
+                          } finally {
+                            setUploading(false)
+                            event.currentTarget.value = ''
+                          }
+                        }}
+                      />
+                    </label>
+                    {uploading && <span className="document-status" role="status">Uploading and indexing PDFs...</span>}
+                  </div>
+                </section>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+
+      {adminDialogOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setAdminDialogOpen(false)
+        }}>
+          <section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+            <header className="modal-header">
+              <div><p className="eyebrow">ACCESS MANAGEMENT</p><h2 id="admin-modal-title">Add an admin</h2></div>
+              <button className="icon-close" type="button" onClick={() => setAdminDialogOpen(false)} aria-label="Close add admin dialog">×</button>
+            </header>
+            {adminError && <p className="error-message" role="alert">{adminError}</p>}
+            <form className="auth-form admin-create-form" onSubmit={createAdmin}>
+              <label>Name<input name="name" autoComplete="name" required maxLength={100} /></label>
+              <label>Email<input name="email" type="email" autoComplete="email" required /></label>
+              <label>Password<input name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
+              <button className="primary-button" type="submit" disabled={creatingAdmin}>{creatingAdmin ? 'Creating...' : 'Create admin account'}</button>
+            </form>
+          </section>
+        </div>
+      )}
+    </main>
+  )
+}

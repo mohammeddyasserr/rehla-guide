@@ -61,6 +61,9 @@ cover/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+chrome.sqlite3
+chroma.sqlite3
+*.bin
 
 # Flask stuff:
 instance/
@@ -221,3 +224,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+.sqlite3
+.bin

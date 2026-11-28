@@ -34,4 +34,6 @@ class Place(Base):
     opening_hours = Column(JSONB, default=dict)
     average_visit = Column(Integer)
 
+    documents = Column(JSONB, default=list, nullable=False)
+
     is_active = Column(Boolean, default=True)

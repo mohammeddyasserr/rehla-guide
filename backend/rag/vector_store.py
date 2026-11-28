@@ -152,6 +152,12 @@ class ChromaStore:
         logger.info("Upserted %d documents into '%s'", stored, self.collection_name)
         return stored
 
+    def delete(self, *, where: Optional[Dict[str, Any]] = None, ids: Optional[List[str]] = None) -> None:
+        """Delete indexed documents by metadata filter or explicit IDs."""
+        if (where is None) == (ids is None):
+            raise ValueError("Provide exactly one of where or ids.")
+        self.get_collection().delete(where=where, ids=ids)
+
     # ------------------------------------------------------------------
     def query(
         self,

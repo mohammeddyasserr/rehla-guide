@@ -16,8 +16,9 @@ from rag.embeddings import LocalEmbedder
 from agent.tools.rag_tool import rag_tool
 
 ################### routers #####################################
-from routes.upload import router as upload_router
 from routes.chats import router as chats_router
+from routes.auth import router as auth_router
+from routes.places import router as places_router
 from agent.checkpointer import get_checkpointer
 from agent.graph.main_graph import create_graph
 
@@ -46,8 +47,9 @@ app.state.global_embedder = global_embedder
 app.state.api_keys_rotator = api_keys_rotator
 
 
-app.include_router(upload_router)
 app.include_router(chats_router)
+app.include_router(auth_router)
+app.include_router(places_router)
 
 app.add_middleware(
     CORSMiddleware,

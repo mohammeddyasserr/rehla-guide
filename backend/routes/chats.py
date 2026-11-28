@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from agent.i18n import detect_language, normalize_language, t
 from database import get_db
 from models.chat import ChatMessage, ChatThread
-from services.auth import AuthenticatedUser, require_chat_user
+from services.auth import AuthenticatedUser, get_current_user, require_chat_user
 
 
 logger = logging.getLogger(__name__)
@@ -144,15 +144,27 @@ def send_message(
 @router.get("", response_model=list[ChatSummaryResponse])
 def list_chats(
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_chat_user),
+    user: AuthenticatedUser = Depends(get_current_user),
+    user_id: UUID | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
 ) -> list[ChatSummaryResponse]:
-    """The caller's chats, most recently updated first, with a last-message preview."""
+    """List chats for the caller, or for a specified user when called by an admin."""
+    if user.app_role == "admin" and user_id is None:
+        raise HTTPException(status_code=403, detail="Admins must specify a user_id when listing chats.")
+    if user.app_role not in ("user", "admin"):
+        raise HTTPException(status_code=403, detail="This account is not allowed to use the chat.")
+
+    target_user_id = user_id or user.user_id
+    if target_user_id != user.user_id and user.app_role != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can list another user's chats.")
+
     threads = (
         db.query(ChatThread)
-        .filter(ChatThread.owner_id == user.user_id)
+        .filter(ChatThread.owner_id == target_user_id)
         .order_by(ChatThread.updated_at.desc(), ChatThread.thread_id.desc())
         .limit(limit)
+        .offset(offset)
         .all()
     )
     if not threads:
