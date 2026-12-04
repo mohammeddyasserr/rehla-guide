@@ -1,10 +1,42 @@
 import { useEffect, useState } from 'react'
 import { apiRequest, getErrorMessage } from './api.js'
 
+const ticketTypes = [
+  { key: 'egyptian_adult', label: 'Egyptian adult' },
+  { key: 'egyptian_child', label: 'Egyptian child' },
+  { key: 'foreigner_adult', label: 'Foreigner adult' },
+  { key: 'foreigner_child', label: 'Foreigner child' },
+]
+const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+
+function ticketPriceForForm(value = {}) {
+  const result = { ...value }
+  for (const { key } of ticketTypes) {
+    result[key] = {
+      ...value[key],
+      amount: value[key]?.amount ?? '',
+      currency: value[key]?.currency ?? 'EGP',
+    }
+  }
+  return result
+}
+
+function openingHoursForForm(value = {}) {
+  const result = { ...value }
+  for (const day of weekdays) {
+    result[day] = {
+      ...value[day],
+      open: value[day]?.open ?? '',
+      close: value[day]?.close ?? '',
+    }
+  }
+  return result
+}
+
 const emptyPlace = {
   name: '', city: '', description: '', address: '', categoryMain: '', categorySubs: '',
-  latitude: '', longitude: '', averageVisit: '', isActive: true, ticketPrice: '{}',
-  openingHours: '{}', documents: [],
+  latitude: '', longitude: '', averageVisit: '', isActive: true,
+  ticketPrice: ticketPriceForForm(), openingHours: openingHoursForForm(), documents: [],
 }
 
 function placeToForm(place) {
@@ -19,8 +51,8 @@ function placeToForm(place) {
     longitude: place.longitude ?? '',
     averageVisit: place.average_visit ?? '',
     isActive: place.is_active,
-    ticketPrice: JSON.stringify(place.ticket_price || {}, null, 2),
-    openingHours: JSON.stringify(place.opening_hours || {}, null, 2),
+    ticketPrice: ticketPriceForForm(place.ticket_price || {}),
+    openingHours: openingHoursForForm(place.opening_hours || {}),
     documents: place.documents || [],
   }
 }
@@ -33,11 +65,13 @@ export default function AdminWorkspace({ session, onSignOut }) {
   const [places, setPlaces] = useState([])
   const [loadingPlaces, setLoadingPlaces] = useState(true)
   const [selectedPlace, setSelectedPlace] = useState(null)
+  const [isCreatingPlace, setIsCreatingPlace] = useState(false)
   const [form, setForm] = useState(emptyPlace)
   const [loadingPlace, setLoadingPlace] = useState(false)
   const [savingPlace, setSavingPlace] = useState(false)
   const [deletingPlace, setDeletingPlace] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [pendingUploadFiles, setPendingUploadFiles] = useState([])
   const [deletingDocument, setDeletingDocument] = useState(null)
   const [placeError, setPlaceError] = useState('')
   const [placeNotice, setPlaceNotice] = useState('')
@@ -62,6 +96,7 @@ export default function AdminWorkspace({ session, onSignOut }) {
   }, [session.access_token])
 
   async function openPlace(placeSummary) {
+    setIsCreatingPlace(false)
     setSelectedPlace(placeSummary)
     setPlaceError('')
     setPlaceNotice('')
@@ -79,6 +114,17 @@ export default function AdminWorkspace({ session, onSignOut }) {
 
   function closePlace() {
     setSelectedPlace(null)
+    setIsCreatingPlace(false)
+    setForm(emptyPlace)
+    setPlaceError('')
+    setPlaceNotice('')
+  }
+
+  function openNewPlace() {
+    setSelectedPlace(null)
+    setIsCreatingPlace(true)
+    setForm(emptyPlace)
+    setPendingUploadFiles([])
     setPlaceError('')
     setPlaceNotice('')
   }
@@ -88,26 +134,38 @@ export default function AdminWorkspace({ session, onSignOut }) {
     setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
   }
 
+  function updateStructuredField(groupName, groupKey, fieldName, value) {
+    setForm((current) => ({
+      ...current,
+      [groupName]: {
+        ...current[groupName],
+        [groupKey]: { ...current[groupName][groupKey], [fieldName]: value },
+      },
+    }))
+  }
+
   async function savePlace(event) {
     event.preventDefault()
     setPlaceError('')
     setPlaceNotice('')
-    let ticketPrice
-    let openingHours
-    try {
-      ticketPrice = JSON.parse(form.ticketPrice)
-      openingHours = JSON.parse(form.openingHours)
-      if (!ticketPrice || Array.isArray(ticketPrice) || typeof ticketPrice !== 'object') throw new Error('Ticket prices must be a JSON object.')
-      if (!openingHours || Array.isArray(openingHours) || typeof openingHours !== 'object') throw new Error('Opening hours must be a JSON object.')
-    } catch (error) {
-      setPlaceError(`Check the JSON fields: ${getErrorMessage(error)}`)
-      return
+    const ticketPrice = { ...form.ticketPrice }
+    for (const { key } of ticketTypes) {
+      const ticket = form.ticketPrice[key]
+      ticketPrice[key] = {
+        ...ticket,
+        amount: ticket.amount === '' ? null : Number(ticket.amount),
+        currency: ticket.currency.trim() || 'EGP',
+      }
     }
+    const openingHours = { ...form.openingHours }
+    for (const day of weekdays) openingHours[day] = { ...form.openingHours[day] }
 
     setSavingPlace(true)
     try {
-      const updated = await apiRequest(`/admin/places/${selectedPlace.id}`, {
-        method: 'PATCH',
+      const savedPlace = await apiRequest(
+        isCreatingPlace ? '/admin/places' : `/admin/places/${selectedPlace.id}`,
+        {
+        method: isCreatingPlace ? 'POST' : 'PATCH',
         token: session.access_token,
         body: {
           name: form.name,
@@ -125,10 +183,46 @@ export default function AdminWorkspace({ session, onSignOut }) {
           ticket_price: ticketPrice,
           opening_hours: openingHours,
         },
-      })
-      setSelectedPlace(updated)
-      setForm(placeToForm(updated))
-      setPlaceNotice('Place information updated.')
+        },
+      )
+      if (isCreatingPlace) {
+        setSelectedPlace(savedPlace)
+        setIsCreatingPlace(false)
+        setPlaceNotice(pendingUploadFiles.length
+          ? 'Place created. Uploading and indexing the selected PDFs...'
+          : 'Place created. You can upload its PDF documents below.')
+        if (pendingUploadFiles.length) {
+          const body = new FormData()
+          for (const file of pendingUploadFiles) body.append('files', file)
+          setUploading(true)
+          setPendingUploadFiles([])
+          try {
+            const uploadResult = await apiRequest(`/admin/places/${savedPlace.id}/documents`, {
+              method: 'POST', token: session.access_token, body,
+            })
+            setPlaceNotice('Place created and PDF files uploaded and indexed.')
+            setForm((current) => ({
+              ...current,
+              documents: uploadResult.documents || current.documents,
+            }))
+          } catch (error) {
+            setPlaceError(`Place created, but the PDF upload failed: ${getErrorMessage(error)}`)
+          } finally {
+            setUploading(false)
+          }
+        }
+        try {
+          const details = await apiRequest(`/admin/places/${savedPlace.id}`, { token: session.access_token })
+          setSelectedPlace(details)
+          setForm(placeToForm(details))
+        } catch {
+          setForm((current) => ({ ...current, documents: savedPlace.documents || [] }))
+        }
+      } else {
+        setSelectedPlace(savedPlace)
+        setForm(placeToForm(savedPlace))
+        setPlaceNotice('Place information updated.')
+      }
       await loadPlaces()
     } catch (error) {
       setPlaceError(getErrorMessage(error))
@@ -224,11 +318,14 @@ export default function AdminWorkspace({ session, onSignOut }) {
             <h1>Places</h1>
             <p className="admin-subtitle">Manage destination details and their knowledge documents.</p>
           </div>
-          <button className="secondary-button" type="button" onClick={() => {
-            setAdminDialogOpen(true)
-            setAdminError('')
-            setAdminNotice('')
-          }}>Add an admin</button>
+          <div className="admin-heading-actions">
+            <button className="primary-button" type="button" onClick={openNewPlace}>Add place</button>
+            <button className="secondary-button" type="button" onClick={() => {
+              setAdminDialogOpen(true)
+              setAdminError('')
+              setAdminNotice('')
+            }}>Add an admin</button>
+          </div>
         </div>
 
         {adminNotice && <p className="notice" role="status">{adminNotice}</p>}
@@ -236,7 +333,12 @@ export default function AdminWorkspace({ session, onSignOut }) {
         <div className="place-list-heading"><span>PLACE</span><span>CITY</span></div>
         <div className="place-list" aria-live="polite">
           {loadingPlaces && <p className="muted-copy">Loading places...</p>}
-          {!loadingPlaces && places.length === 0 && !placeError && <p className="empty-admin">No places have been added yet.</p>}
+          {!loadingPlaces && places.length === 0 && !placeError && (
+            <div className="empty-admin">
+              <span>No places have been added yet.</span>
+              <button className="primary-button" type="button" onClick={openNewPlace}>Add place</button>
+            </div>
+          )}
           {places.map((place) => (
             <button className="place-row" type="button" key={place.id} onClick={() => openPlace(place)}>
               <span className="place-name">{place.name}</span>
@@ -247,13 +349,13 @@ export default function AdminWorkspace({ session, onSignOut }) {
         </div>
       </section>
 
-      {selectedPlace && (
+      {(selectedPlace || isCreatingPlace) && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closePlace()
         }}>
           <section className="place-modal" role="dialog" aria-modal="true" aria-labelledby="place-modal-title">
             <header className="modal-header">
-              <div><p className="eyebrow">PLACE DETAILS</p><h2 id="place-modal-title">{loadingPlace ? 'Loading place...' : form.name || selectedPlace.name}</h2></div>
+              <div><p className="eyebrow">{isCreatingPlace ? 'NEW PLACE' : 'PLACE DETAILS'}</p><h2 id="place-modal-title">{loadingPlace ? 'Loading place...' : form.name || selectedPlace?.name || 'Add place'}</h2></div>
               <button className="icon-close" type="button" onClick={closePlace} aria-label="Close place details">×</button>
             </header>
             {loadingPlace ? <p className="center-status">Loading place information...</p> : (
@@ -271,24 +373,46 @@ export default function AdminWorkspace({ session, onSignOut }) {
                   <label>Longitude<input name="longitude" type="number" step="any" value={form.longitude} onChange={updateField} /></label>
                   <label>Average visit (minutes)<input name="averageVisit" type="number" min="1" value={form.averageVisit} onChange={updateField} /></label>
                   <label className="active-toggle"><input name="isActive" type="checkbox" checked={form.isActive} onChange={updateField} /> Active place</label>
-                  <label className="full-width">Ticket prices (JSON)<textarea className="json-field" name="ticketPrice" value={form.ticketPrice} onChange={updateField} rows={5} spellCheck="false" /></label>
-                  <label className="full-width">Opening hours (JSON)<textarea className="json-field" name="openingHours" value={form.openingHours} onChange={updateField} rows={5} spellCheck="false" /></label>
+                  <section className="structured-fields full-width" aria-labelledby="ticket-prices-title">
+                    <div className="structured-fields-heading"><h3 id="ticket-prices-title">Ticket prices</h3><span>Set an amount and currency for each ticket type.</span></div>
+                    <div className="structured-field-grid">
+                      {ticketTypes.map(({ key, label }) => (
+                        <fieldset className="structured-field-group" key={key}>
+                          <legend>{label}</legend>
+                          <label>Amount<input type="number" min="0" step="any" value={form.ticketPrice[key].amount} onChange={(event) => updateStructuredField('ticketPrice', key, 'amount', event.target.value)} /></label>
+                          <label>Currency<input value={form.ticketPrice[key].currency} onChange={(event) => updateStructuredField('ticketPrice', key, 'currency', event.target.value)} /></label>
+                        </fieldset>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="structured-fields full-width" aria-labelledby="opening-hours-title">
+                    <div className="structured-fields-heading"><h3 id="opening-hours-title">Opening hours</h3><span>Enter opening and closing times for each day.</span></div>
+                    <div className="structured-field-grid">
+                      {weekdays.map((day) => (
+                        <fieldset className="structured-field-group hours-field-group" key={day}>
+                          <legend>{day.charAt(0).toUpperCase() + day.slice(1)}</legend>
+                          <label>Open<input type="time" value={form.openingHours[day].open} onChange={(event) => updateStructuredField('openingHours', day, 'open', event.target.value)} /></label>
+                          <label>Close<input type="time" value={form.openingHours[day].close} onChange={(event) => updateStructuredField('openingHours', day, 'close', event.target.value)} /></label>
+                        </fieldset>
+                      ))}
+                    </div>
+                  </section>
                 </div>
                 <div className="form-actions">
-                  <button
+                  {!isCreatingPlace && <button
                     className="danger-button"
                     type="button"
                     onClick={deletePlace}
                     disabled={deletingPlace || savingPlace || uploading || Boolean(deletingDocument)}
                   >
                     {deletingPlace ? 'Deleting place...' : 'Delete place'}
-                  </button>
+                  </button>}
                   <button
                     className="primary-button"
                     type="submit"
                     disabled={savingPlace || deletingPlace || uploading || Boolean(deletingDocument)}
                   >
-                    {savingPlace ? 'Updating...' : 'Update place'}
+                    {savingPlace ? (isCreatingPlace ? 'Creating...' : 'Updating...') : (isCreatingPlace ? 'Create place' : 'Update place')}
                   </button>
                 </div>
                 <section className="documents-section" aria-labelledby="documents-title">
@@ -296,7 +420,7 @@ export default function AdminWorkspace({ session, onSignOut }) {
                     <div><p className="eyebrow">KNOWLEDGE BASE</p><h3 id="documents-title">PDF documents</h3></div>
                     <span className="document-count">{form.documents.length}</span>
                   </div>
-                  {form.documents.length ? (
+                  {!isCreatingPlace && form.documents.length ? (
                     <ul className="document-list" aria-busy={Boolean(deletingDocument)}>
                       {form.documents.map((filename) => {
                         const displayName = filename.split('/').pop()
@@ -319,10 +443,12 @@ export default function AdminWorkspace({ session, onSignOut }) {
                         )
                       })}
                     </ul>
-                  ) : <p className="muted-copy no-documents">No PDF documents for this place.</p>}
+                  ) : !isCreatingPlace ? <p className="muted-copy no-documents">No PDF documents for this place.</p> : null}
                   <div className="upload-row" aria-busy={uploading}>
                     <label className={`file-picker${uploading || deletingDocument ? ' is-disabled' : ''}`}>
-                      {uploading ? 'Uploading...' : 'Upload PDF files'}
+                      {uploading ? 'Uploading...' : pendingUploadFiles.length
+                        ? `Selected ${pendingUploadFiles.length} PDF file${pendingUploadFiles.length === 1 ? '' : 's'}`
+                        : 'Upload PDF files'}
                       <input
                         name="files"
                         type="file"
@@ -339,6 +465,14 @@ export default function AdminWorkspace({ session, onSignOut }) {
                           )
                           if (invalidFile) {
                             setPlaceError(`Only PDF files are allowed: ${invalidFile.name}`)
+                            event.currentTarget.value = ''
+                            return
+                          }
+
+                          if (isCreatingPlace) {
+                            setPendingUploadFiles(selectedFiles)
+                            setPlaceError('')
+                            setPlaceNotice('PDF files are ready and will upload after you create the place.')
                             event.currentTarget.value = ''
                             return
                           }
@@ -385,6 +519,7 @@ export default function AdminWorkspace({ session, onSignOut }) {
                     </label>
                     {uploading && <span className="document-status" role="status">Uploading and indexing PDFs...</span>}
                   </div>
+                  {isCreatingPlace && <p className="muted-copy no-documents">Selected PDFs will be uploaded and indexed after the place is created.</p>}
                 </section>
               </form>
             )}
