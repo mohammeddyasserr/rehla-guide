@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "notes": "Place queries expect a place_id/external_id in retrieved chunk metadata. Price/hour questions are marked not_for_rag because structured facts must come from SQL, not Chroma.",
+  "queries": [
+    {
+      "id": "en_giza_sphinx",
+      "language": "en",
+      "type": "place",
+      "query": "Where can I see the Great Sphinx and the three pyramids of Giza?",
+      "expected_place_ids": ["giza_pyramids_001"]
+    },
+    {
+      "id": "en_gem",
+      "language": "en",
+      "type": "place",
+      "query": "Which museum in Giza is the Grand Egyptian Museum?",
+      "expected_place_ids": ["gem_001"]
+    },
+    {
+      "id": "en_saqqara",
+      "language": "en",
+      "type": "place",
+      "query": "Where is the Step Pyramid of Djoser?",
+      "expected_place_ids": ["saqqara_001"]
+    },
+    {
+      "id": "en_egyptian_museum",
+      "language": "en",
+      "type": "place",
+      "query": "Tell me about the Egyptian Museum in Tahrir.",
+      "expected_place_ids": ["egyptian_museum_001"]
+    },
+    {
+      "id": "en_khan_khalili",
+      "language": "en",
+      "type": "place",
+      "query": "Where can I shop in a historic bazaar in Islamic Cairo?",
+      "expected_place_ids": ["khan_khalili_001"]
+    },
+    {
+      "id": "en_citadel",
+      "language": "en",
+      "type": "place",
+      "query": "Saladin Citadel and the Muhammad Ali Mosque",
+      "expected_place_ids": ["citadel_001"]
+    },
+    {
+      "id": "en_karnak",
+      "language": "en",
+      "type": "place",
+      "query": "Describe the Karnak Temple Complex in Luxor.",
+      "expected_place_ids": ["karnak_001"]
+    },
+    {
+      "id": "en_abu_simbel",
+      "language": "en",
+      "type": "place",
+      "query": "Ramses II temples near Lake Nasser",
+      "expected_place_ids": ["abu_simbel_001"]
+    },
+    {
+      "id": "en_philae",
+      "language": "en",
+      "type": "place",
+      "query": "Which temple is on an island in Aswan?",
+      "expected_place_ids": ["philae_001"]
+    },
+    {
+      "id": "en_bibliotheca",
+      "language": "en",
+      "type": "place",
+      "query": "The library in Alexandria",
+      "expected_place_ids": ["bibliotheca_001"]
+    },
+    {
+      "id": "en_ras_mohammed",
+      "language": "en",
+      "type": "place",
+      "query": "Diving national park in Sharm El-Sheikh",
+      "expected_place_ids": ["ras_mohammed_001"]
+    },
+    {
+      "id": "en_st_catherine",
+      "language": "en",
+      "type": "place",
+      "query": "Saint Catherine's Monastery and Mount Sinai",
+      "expected_place_ids": ["st_catherine_001"]
+    },
+    {
+      "id": "ar_giza",
+      "language": "ar",
+      "type": "place",
+      "query": "أين أرى أهرامات الجيزة وأبو الهول؟",
+      "expected_place_ids": ["giza_pyramids_001"]
+    },
+    {
+      "id": "ar_gem",
+      "language": "ar",
+      "type": "place",
+      "query": "ما هو المتحف المصري الكبير في الجيزة؟",
+      "expected_place_ids": ["gem_001"]
+    },
+    {
+      "id": "ar_saqqara",
+      "language": "ar",
+      "type": "place",
+      "query": "أين يوجد هرم زوسر المدرج؟",
+      "expected_place_ids": ["saqqara_001"]
+    },
+    {
+      "id": "ar_egyptian_museum",
+      "language": "ar",
+      "type": "place",
+      "query": "حدثني عن المتحف المصري في التحرير.",
+      "expected_place_ids": ["egyptian_museum_001"]
+    },
+    {
+      "id": "ar_khan_khalili",
+      "language": "ar",
+      "type": "place",
+      "query": "أين أتسوق في خان الخليلي؟",
+      "expected_place_ids": ["khan_khalili_001"]
+    },
+    {
+      "id": "ar_citadel",
+      "language": "ar",
+      "type": "place",
+      "query": "قلعة صلاح الدين ومسجد محمد علي",
+      "expected_place_ids": ["citadel_001"]
+    },
+    {
+      "id": "ar_karnak",
+      "language": "ar",
+      "type": "place",
+      "query": "صف معبد الكرنك في الأقصر.",
+      "expected_place_ids": ["karnak_001"]
+    },
+    {
+      "id": "ar_abu_simbel",
+      "language": "ar",
+      "type": "place",
+      "query": "معابد رمسيس الثاني قرب بحيرة ناصر",
+      "expected_place_ids": ["abu_simbel_001"]
+    },
+    {
+      "id": "ar_philae",
+      "language": "ar",
+      "type": "place",
+      "query": "أي معبد يقع على جزيرة في أسوان؟",
+      "expected_place_ids": ["philae_001"]
+    },
+    {
+      "id": "ar_bibliotheca",
+      "language": "ar",
+      "type": "place",
+      "query": "مكتبة الإسكندرية",
+      "expected_place_ids": ["bibliotheca_001"]
+    },
+    {
+      "id": "ar_ras_mohammed",
+      "language": "ar",
+      "type": "place",
+      "query": "محمية رأس محمد للغوص في شرم الشيخ",
+      "expected_place_ids": ["ras_mohammed_001"]
+    },
+    {
+      "id": "ar_st_catherine",
+      "language": "ar",
+      "type": "place",
+      "query": "دير سانت كاترين وجبل موسى",
+      "expected_place_ids": ["st_catherine_001"]
+    },
+    {
+      "id": "ar_siwa",
+      "language": "ar",
+      "type": "place",
+      "query": "معبد الوحي في سيوة",
+      "expected_place_ids": ["siwa_oracle_001"]
+    },
+    {
+      "id": "ar_luxor_temple",
+      "language": "ar",
+      "type": "place",
+      "query": "معبد الأقصر على كورنيش النيل",
+      "expected_place_ids": ["luxor_temple_001"]
+    },
+    {
+      "id": "ar_nubian",
+      "language": "ar",
+      "type": "place",
+      "query": "البيوت النوبية وجزيرة إلفنتين",
+      "expected_place_ids": ["nubian_village_001"]
+    },
+    {
+      "id": "ar_qaitbay",
+      "language": "ar",
+      "type": "place",
+      "query": "قلعة قايتباي في الإسكندرية",
+      "expected_place_ids": ["qaitbay_001"]
+    },
+    {
+      "id": "ar_kom_shoqafa",
+      "language": "ar",
+      "type": "place",
+      "query": "كاتا كومب الكهفية وعمود السواري",
+      "expected_place_ids": ["kom_shoqafa_001"]
+    },
+    {
+      "id": "ar_al_azhar",
+      "language": "ar",
+      "type": "place",
+      "query": "الجامع الأزهر",
+      "expected_place_ids": ["al_azhar_001"]
+    },
+    {
+      "id": "ar_moez",
+      "language": "ar",
+      "type": "place",
+      "query": "شارع المعز",
+      "expected_place_ids": ["moez_street_001"]
+    },
+    {
+      "id": "not_for_rag_price_en",
+      "language": "en",
+      "type": "not_for_rag",
+      "query": "How much is the foreign adult ticket for Karnak Temple?",
+      "expected_place_ids": [],
+      "note": "Ticket price must be answered from SQL, not recovered from descriptive PDF/chunk text."
+    },
+    {
+      "id": "not_for_rag_price_ar",
+      "language": "ar",
+      "type": "not_for_rag",
+      "query": "ما سعر تذكرة الأجانب لمعبد الكرنك؟",
+      "expected_place_ids": [],
+      "note": "Ticket price must be answered from SQL, not recovered from descriptive PDF/chunk text."
+    },
+    {
+      "id": "not_for_rag_hours_en",
+      "language": "en",
+      "type": "not_for_rag",
+      "query": "Is the Egyptian Museum open on Friday at 4pm?",
+      "expected_place_ids": [],
+      "note": "Opening hours must be answered from SQL, not recovered from descriptive PDF/chunk text."
+    },
+    {
+      "id": "not_for_rag_hours_ar",
+      "language": "ar",
+      "type": "not_for_rag",
+      "query": "هل المتحف المصري مفتوح يوم الجمعة الساعة 4 عصرًا؟",
+      "expected_place_ids": [],
+      "note": "Opening hours must be answered from SQL, not recovered from descriptive PDF/chunk text."
+    }
+  ]
+}

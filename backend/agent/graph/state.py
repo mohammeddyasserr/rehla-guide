@@ -34,6 +34,13 @@ class RehlaState(TypedDict, total=False):
     knowledge_answer: str | None
     clarification_prompt: str | None
     itinerary_edits: dict
+    # "Show the current plan" and "rerun the places stage with all places"
+    # signals from the orchestrator for the revision node.
+    show_current_plan: bool
+    force_places_rerun: bool
+    # The last validated plan text, kept across turns so a repeated "show my
+    # plan" request can repeat it without rebuilding anything.
+    last_plan_response: str | None
 
     # The planning question the assistant is waiting on, kept across turns so
     # short answers ("Egyptian Civilization", "2", "yes") are read as answers:
@@ -48,6 +55,10 @@ class RehlaState(TypedDict, total=False):
 
     # Places
     selected_places: list[dict]
+    # Destination-level notes (for example cities left out because the trip is
+    # too short). Kept apart from per-place warnings so the final plan can
+    # surface them without duplicating every price/hours note.
+    destination_warnings: list[str]
 
     #trip plan
     trip_plan: dict[str, Any]
@@ -69,6 +80,8 @@ class RehlaState(TypedDict, total=False):
 
     # RAG
     rag_answer: Annotated[list[dict[str, Any]], add]
+    # Provenance for this turn's knowledge answer (doc_id, score, source).
+    rag_citations: list[dict[str, Any]]
 
     # # Workflow
     workflow_type: str

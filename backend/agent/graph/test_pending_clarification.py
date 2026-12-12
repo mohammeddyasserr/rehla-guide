@@ -46,6 +46,27 @@ class PendingClarificationTests(PlanGraphTestCase):
         rag_patch = patch("agent.agents.rag.rag.ask", side_effect=self.rag_ask)
         rag_patch.start()
         self.addCleanup(rag_patch.stop)
+        retrieval = {
+            "query": "q",
+            "documents": ["The NMEC opened in 2021."],
+            "results": [
+                {
+                    "doc_id": "doc-1",
+                    "content": "The NMEC opened in 2021.",
+                    "collection": "places",
+                    "section": "history",
+                    "score": 0.9,
+                    "source_type": "dense_retrieval",
+                    "source": {"source_file": "nmec.md"},
+                }
+            ],
+            "methods_used": ["dense"],
+        }
+        rag_tool_patch = patch(
+            "agent.agents.rag.rag.rag_tool", return_value=retrieval
+        )
+        rag_tool_patch.start()
+        self.addCleanup(rag_tool_patch.stop)
         # A new trip whose must-visit place needs a choice between two museums.
         self.config = {"configurable": {"thread_id": "pending"}}
         requirements = {**INITIAL_REQUIREMENTS, "must_visit_places": ["Egyptian museum"]}
@@ -127,8 +148,12 @@ class PendingClarificationTests(PlanGraphTestCase):
         question = "Do I need a visa to visit Egypt?"
         result = self.send(question, _misread_as_rag(question))
 
-        self.assertEqual(self.rag_questions, [question])
-        self.assertEqual(result["response"], "It opened in 2021.")
+        # A visa question is routed to RAG, but the knowledge base has no visa
+        # evidence, so the deterministic gap answer is returned without asking
+        # the model to reason around missing sources.
+        self.assertEqual(self.rag_questions, [])
+        self.assertEqual(result["agent_results"]["rag"]["status"], "gap")
+        self.assertIn("does not cover visas", result["response"])
         # The planning question stays pending for the next turn.
         self.assertEqual(result["pending_clarification"], self.asked["pending_clarification"])
         follow_up = self.send("Egyptian Civilization", _misread_as_rag("Egyptian Civilization"))

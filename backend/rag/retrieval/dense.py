@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from rag.diagnostics import log_debug
 from rag.schemas import RetrievedDocument, SourceMetadata, SourceType
 from rag.vector_store import ChromaStore
 from rag.embeddings import LocalEmbedder
@@ -54,13 +55,30 @@ class DenseRetriever:
             logger.exception("Chroma query failed")
             return []
 
+        log_debug(
+            logger,
+            "dense query=%r candidates=%d threshold=%s",
+            query,
+            len(hits),
+            self.min_relevance_threshold,
+        )
+
         documents: List[RetrievedDocument] = []
+        rejected = 0
         for rank, hit in enumerate(hits, start=1):
             meta = hit.get("metadata") or {}
             similarity = hit.get("similarity")
             if similarity is not None and (
                 np.isnan(similarity) or similarity < self.min_relevance_threshold
             ):
+                rejected += 1
+                log_debug(
+                    logger,
+                    "dense rejected doc_id=%s similarity=%s threshold=%s",
+                    hit.get("doc_id"),
+                    similarity,
+                    self.min_relevance_threshold,
+                )
                 continue
             documents.append(
                 RetrievedDocument(
@@ -81,6 +99,13 @@ class DenseRetriever:
                         chunk_index=meta.get("chunk_index"),
                         language=meta.get("language"),
                     ),
+                    metadata=dict(meta),
                 )
             )
+        log_debug(
+            logger,
+            "dense kept=%d rejected=%d",
+            len(documents),
+            rejected,
+        )
         return documents

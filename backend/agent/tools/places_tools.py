@@ -4,10 +4,48 @@ from typing import Optional
 from datetime import datetime
 
 from rapidfuzz import fuzz, process
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from database import SessionLocal
 from models.place import Place
+from agent.tools.city_registry import (
+    build_city_records,
+    country_for_text,
+    find_city_names,
+    is_country_name,
+)
+from agent.tools.place_areas import sub_area_for
+from agent.tools.place_importance import importance_for, must_see_for
+
+
+def _serialize_place(place) -> dict:
+    metadata = getattr(place, "place_metadata", None) or {}
+    return {
+        "id": str(place.id),
+        "external_id": getattr(place, "external_id", None),
+        "name": place.name,
+        "name_ar": getattr(place, "name_ar", None),
+        "description": place.description,
+        "description_ar": getattr(place, "description_ar", None),
+        "city": place.city,
+        "address": place.address,
+        "category": place.category,
+        "latitude": place.latitude,
+        "longitude": place.longitude,
+        "ticket_price": place.ticket_price,
+        "opening_hours": place.opening_hours,
+        "average_visit": place.average_visit,
+        "price_status": getattr(place, "price_status", "unknown"),
+        "hours_status": getattr(place, "hours_status", "unknown"),
+        "importance": importance_for(place),
+        "must_see": must_see_for(place),
+        "sub_area": sub_area_for(
+            place.city,
+            getattr(place, "external_id", None),
+            place.name,
+            metadata,
+        ),
+    }
 
 
 def get_places(city: Optional[str] = None):
@@ -17,37 +55,47 @@ def get_places(city: Optional[str] = None):
         query = db.query(Place).filter(Place.is_active.is_(True))
 
         if city:
-            resolved_city = resolve_city_name(db, city)
-            if resolved_city is None:
+            resolved_cities = resolve_city_names(db, city)
+            if not resolved_cities:
                 return []
-            query = query.filter(func.lower(Place.city) == resolved_city.lower())
+            query = query.filter(
+                func.lower(Place.city).in_([name.lower() for name in resolved_cities])
+            )
 
-        places = query.all()
-
-        return [
-            {
-                "id": str(place.id),
-                "name": place.name,
-                "description": place.description,
-                "city": place.city,
-                "address": place.address,
-                "category": place.category,
-                "latitude": place.latitude,
-                "longitude": place.longitude,
-                "ticket_price": place.ticket_price,
-                "opening_hours": place.opening_hours,
-                "average_visit": place.average_visit,
-            }
-            for place in places
-        ]
+        return [_serialize_place(place) for place in query.all()]
 
     finally:
         db.close()
 
 
+_ARABIC_MARKS = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
+
+
+def _normalize_arabic(text: str) -> str:
+    """Fold common Arabic spelling variants so matching is script-insensitive."""
+    text = _ARABIC_MARKS.sub("", text)
+    text = re.sub(r"[إأآٱ]", "ا", text)
+    return text.replace("ى", "ي").replace("ة", "ه")
+
+
 def normalize_name(name: str) -> str:
-    """Normalize names before comparing them."""
-    return " ".join(name.strip().lower().split())
+    """Normalize English and Arabic names before comparing them."""
+    text = " ".join(str(name or "").strip().lower().split())
+    return _normalize_arabic(text)
+
+
+CATEGORY_ALIASES = {
+    "تاريخي": "historical", "تاريخية": "historical", "تاريخيه": "historical",
+    "متحف": "museum", "متاحف": "museum",
+    "ديني": "religious", "دينية": "religious", "دينيه": "religious",
+    "طبيعة": "nature", "طبيعه": "nature", "طبيعي": "nature",
+    "ترفيهي": "recreational", "ترفيهية": "recreational", "ترفيهيه": "recreational",
+    "ثقافي": "cultural", "ثقافية": "cultural", "ثقافيه": "cultural",
+}
+
+_CATEGORY_ALIASES_NORMALIZED = {
+    normalize_name(alias): canonical for alias, canonical in CATEGORY_ALIASES.items()
+}
 
 
 def _active_cities(db) -> list[str]:
@@ -62,24 +110,43 @@ def _active_cities(db) -> list[str]:
 
 def resolve_city_name(db, city: Optional[str]) -> Optional[str]:
     """Match a free-text destination such as "Cairo, Egypt" to a stored city."""
-    if not city or not city.strip():
-        return None
+    names = resolve_city_names(db, city)
+    return names[0] if names else None
 
-    requested = normalize_name(city)
-    cities = _active_cities(db)
-    by_name = {normalize_name(name): name for name in cities}
 
-    if requested in by_name:
-        return by_name[requested]
+def resolve_city_names(db, city: Optional[str]) -> list[str]:
+    """Resolve one or more cities, including Arabic names and "Cairo and Giza".
 
-    for normalized, original in by_name.items():
-        if re.search(
-            rf"(?<![a-z0-9]){re.escape(normalized)}(?![a-z0-9])",
-            requested,
-        ):
-            return original
+    The list of valid cities comes from the places table, so a newly imported
+    city is resolvable immediately. Names and Arabic spellings come from the
+    DB-backed registry (with the profile file only improving display aliases).
+    """
+    if not city or not str(city).strip():
+        return []
 
-    return None
+    stored = _active_cities(db)
+    requested = str(city)
+
+    if is_country_name(requested):
+        return stored
+
+    records = build_city_records(stored)
+    names = find_city_names(requested, records)
+
+    # A synthetic / newly imported city may not have a profile alias yet; its
+    # stored English name is still matched directly.
+    normalized = normalize_name(requested)
+    for name in stored:
+        if normalize_name(name) in normalized and name not in names:
+            names.append(name)
+
+    if names:
+        return list(dict.fromkeys(names))
+
+    # A phrase such as "all of Egypt" names the country, not a city.
+    if country_for_text(requested):
+        return stored
+    return []
 
 
 def _stem(word: str) -> str:
@@ -117,7 +184,10 @@ def category_matches(interest: str, category) -> bool:
     if not isinstance(category, dict):
         return False
 
-    requested_words = _words(interest)
+    requested_words = [
+        _CATEGORY_ALIASES_NORMALIZED.get(word, word)
+        for word in _words(interest)
+    ]
     if not requested_words:
         return False
 
@@ -139,13 +209,21 @@ def category_matches(interest: str, category) -> bool:
     return matched / len(requested_words) >= 0.5
 
 
+def _place_names(place: dict) -> list[str]:
+    names = [normalize_name(place.get("name"))]
+    arabic = place.get("name_ar")
+    if arabic:
+        names.append(normalize_name(arabic))
+    return [name for name in names if name]
+
+
 def match_place_name(requested_name: str, city_places: list[dict]):
     normalized_input = normalize_name(requested_name)
 
-    exact_matches = [
-        place for place in city_places
-        if normalize_name(place["name"]) == normalized_input
-    ]
+    exact_matches = []
+    for place in city_places:
+        if normalized_input in _place_names(place):
+            exact_matches.append(place)
 
     if len(exact_matches) == 1:
         return {
@@ -159,21 +237,55 @@ def match_place_name(requested_name: str, city_places: list[dict]):
             "candidates": exact_matches,
         }
 
-    names = [normalize_name(place["name"]) for place in city_places]
+    # Score both the English and Arabic name for each place, keeping the best.
+    # Before fuzzy scoring, keep only places whose name actually contains the
+    # requested phrase (or is contained by it). This stops "المتحف المصري"
+    # from fuzzy-matching the National Museum of Egyptian Civilization.
+    contained = [
+        place
+        for place in city_places
+        if any(
+            name and (normalized_input in name or name in normalized_input)
+            for name in _place_names(place)
+        )
+    ]
+    if len(contained) == 1:
+        return {
+            "status": "auto_match",
+            "place": contained[0],
+        }
+    if contained:
+        city_places = contained
+
+    scored_names: list[tuple[str, dict]] = []
+    for place in city_places:
+        for name in _place_names(place):
+            scored_names.append((name, place))
+
     ranked_results = process.extract(
         normalized_input,
-        names,
+        [name for name, _ in scored_names],
         scorer=fuzz.WRatio,
-        limit=5,
+        limit=20,
         score_cutoff=60,
     )
-    candidates = [
-        {
-            **city_places[index],
-            "similarity": score,
-        }
-        for _, score, index in ranked_results
-    ]
+
+    best_by_id: dict[str, dict] = {}
+    for _, score, index in ranked_results:
+        place = scored_names[index][1]
+        place_id = str(place.get("id"))
+        existing = best_by_id.get(place_id)
+        if existing is None or score > existing["similarity"]:
+            best_by_id[place_id] = {
+                **place,
+                "similarity": score,
+            }
+
+    candidates = sorted(
+        best_by_id.values(),
+        key=lambda item: item["similarity"],
+        reverse=True,
+    )[:5]
 
     if not candidates:
         return {
@@ -232,19 +344,23 @@ def search_places(
             .filter(Place.is_active.is_(True))
         )
 
-        # Search by name
+        # Search by English or Arabic name
         if name:
+            needle = name.lower()
             query = query.filter(
-                func.lower(Place.name).contains(name.lower())
+                or_(
+                    func.lower(Place.name).contains(needle),
+                    func.lower(Place.name_ar).contains(needle),
+                )
             )
 
-        # Filter by city
+        # Filter by one or more resolved cities
         if city:
-            resolved_city = resolve_city_name(db, city)
-            if resolved_city is None:
+            resolved_cities = resolve_city_names(db, city)
+            if not resolved_cities:
                 return []
             query = query.filter(
-                func.lower(Place.city) == resolved_city.lower()
+                func.lower(Place.city).in_([item.lower() for item in resolved_cities])
             )
 
         places = query.all()
@@ -286,19 +402,7 @@ def search_places(
                     if not is_open:
                         continue
 
-            results.append({
-                "id": str(place.id),
-                "name": place.name,
-                "description": place.description,
-                "city": place.city,
-                "address": place.address,
-                "category": place.category,
-                "latitude": place.latitude,
-                "longitude": place.longitude,
-                "ticket_price": place.ticket_price,
-                "opening_hours": place.opening_hours,
-                "average_visit": place.average_visit,
-            })
+            results.append(_serialize_place(place))
 
         return results
 
@@ -322,19 +426,7 @@ def get_place_by_id(place_id: str):
         if not place:
             return None
 
-        return {
-            "id": str(place.id),
-            "name": place.name,
-            "description": place.description,
-            "city": place.city,
-            "address": place.address,
-            "category": place.category,
-            "latitude": place.latitude,
-            "longitude": place.longitude,
-            "ticket_price": place.ticket_price,
-            "opening_hours": place.opening_hours,
-            "average_visit": place.average_visit,
-        }
+        return _serialize_place(place)
 
     finally:
         db.close()

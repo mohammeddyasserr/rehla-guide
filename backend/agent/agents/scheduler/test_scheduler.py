@@ -86,3 +86,27 @@ state = {
 if __name__ == "__main__":
     result = scheduler_agent(state)
     print(result)
+
+
+def test_place_name_uses_arabic_when_requested():
+    from agent.agents.scheduler.agent import _place_from_database
+
+    record = {
+        "id": "place-1",
+        "latitude": 25.7188,
+        "longitude": 32.6573,
+        "name": "Karnak Temple Complex",
+        "name_ar": "معبد الكرنك",
+        "average_visit": 90,
+        "opening_hours": {},
+        "hours_status": "unknown",
+    }
+
+    assert _place_from_database(record, "must_visit", None, lang="ar").name == "معبد الكرنك"
+    assert (
+        _place_from_database(record, "must_visit", None, lang="en").name
+        == "Karnak Temple Complex"
+    )
+    # A missing Arabic name falls back to the canonical English name.
+    record.pop("name_ar")
+    assert _place_from_database(record, "must_visit", None, lang="ar").name == "Karnak Temple Complex"

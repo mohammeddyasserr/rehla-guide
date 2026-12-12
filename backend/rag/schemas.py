@@ -40,6 +40,7 @@ class RetrievedDocument(BaseModel):
     rank: Optional[int] = None
     source_type: SourceType = SourceType.KNOWLEDGE_BASE
     source: SourceMetadata = Field(default_factory=SourceMetadata)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class RetrievalResult(BaseModel):

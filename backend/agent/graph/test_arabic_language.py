@@ -20,6 +20,7 @@ from starlette.requests import Request  # noqa: E402
 from agent.agents.budget import agent as budget_module  # noqa: E402
 from agent.agents.collector import agent as collector_module  # noqa: E402
 from agent.agents.collector.agent import TripRequirements, create_collector_agent  # noqa: E402
+from agent.agents.places import agent as places_module  # noqa: E402
 from agent.agents.orchestrator.agent import OrchestratorDecision  # noqa: E402
 from agent.agents.scheduler.agent import scheduler_agent  # noqa: E402
 from agent.agents.validation import agent as validation_module  # noqa: E402
@@ -108,7 +109,9 @@ class ArabicConversationTests(ArabicAssertions, PlanGraphTestCase):
         result = self.send("أريد السفر إلى القاهرة", _decision(destination="Cairo"))
 
         self.assertEqual(result["response_language"], "ar")
-        self.assertIn(t("ar", "ask.start_date"), result["response"])
+        self.assertIn(t("ar", "ask.duration_days"), result["response"])
+        self.assertIn(t("ar", "ask.traveler_count"), result["response"])
+        self.assertNotIn(t("ar", "ask.start_date"), result["response"])
         self.assert_arabic(result["response"])
         self.assertTrue(result["requires_user_input"])
 
@@ -116,17 +119,17 @@ class ArabicConversationTests(ArabicAssertions, PlanGraphTestCase):
     def test_short_follow_up_keeps_arabic(self):
         self.new_thread("ar-follow-up")
         self.send("أريد السفر إلى القاهرة", _decision(destination="Cairo"))
-        for reply, decision in (("5", _decision(duration_days=5)), ("2", _decision(traveler_count=2))):
-            result = self.send(reply, decision)
-            self.assertEqual(result["response_language"], "ar")
-            self.assert_arabic(result["response"])
+        result = self.send("5", _decision(duration_days=5))
+        self.assertEqual(result["response_language"], "ar")
+        self.assert_arabic(result["response"])
+        self.assertIn(t("ar", "ask.traveler_count"), result["response"])
 
     def test_switching_to_english_replies_in_english(self):
         self.new_thread("ar-then-en")
         self.send("أريد السفر إلى القاهرة", _decision(destination="Cairo"))
         result = self.send("For 3 days please", _decision(duration_days=3))
         self.assertEqual(result["response_language"], "en")
-        self.assertIn("When will your trip start?", result["response"])
+        self.assertIn("How many people are traveling?", result["response"])
 
     # 2. Place-selection messages in Arabic (names kept as data).
     def test_unmatched_place_asks_in_arabic(self):
@@ -147,7 +150,14 @@ class ArabicConversationTests(ArabicAssertions, PlanGraphTestCase):
     def test_no_places_for_interests_in_arabic(self):
         self.new_thread("ar-no-places")
         requirements = {**INITIAL_REQUIREMENTS, "must_visit_places": [], "interests": ["beaches"]}
-        result = self.send("أحب الشواطئ", _decision(**requirements))
+        # The city itself has no places, so the sightseeing fallback cannot
+        # help; the localized last-resort message must still be Arabic.
+        with patch.object(
+            places_module, "get_places", side_effect=lambda city=None: []
+        ), patch.object(
+            places_module, "search_places", side_effect=lambda city, category: []
+        ):
+            result = self.send("أحب الشواطئ", _decision(**requirements))
         self.assertIn("لم أجد أماكن في Cairo تطابق beaches", result["response"])
         self.assert_arabic(result["response"], allowed=("Cairo", "beaches"))
 
@@ -190,15 +200,35 @@ class ArabicConversationTests(ArabicAssertions, PlanGraphTestCase):
 
         def rag_ask(**kwargs):
             prompts.append(kwargs["system_prompt"])
-            return "نعم، تحتاج إلى تأشيرة."
+            return "سعر تذكرة معبد الكرنك 220 جنيهًا."
 
         decision = OrchestratorDecision(
-            intent="rag", trip_updates=TripRequirements(), knowledge_question="Do I need a visa for Egypt?"
+            intent="rag",
+            trip_updates=TripRequirements(),
+            knowledge_question="كم سعر تذكرة معبد الكرنك؟",
         )
-        with patch("agent.agents.rag.rag.ask", side_effect=rag_ask):
-            result = self.send("هل أحتاج إلى تأشيرة؟", decision)
+        tool_result = {
+            "query": "كم سعر تذكرة معبد الكرنك؟",
+            "results": [{
+                "doc_id": "karnak_001::practical::0",
+                "section": "practical",
+                "content": (
+                    '{"prices": {"currency": "EGP", "tickets": '
+                    '[{"name": "Entry", "foreigner_adult": 220}]}}'
+                ),
+                "metadata": {
+                    "place_name": "Karnak Temple",
+                    "name_arabic": "معبد الكرنك",
+                },
+            }],
+        }
+        with (
+            patch("agent.agents.rag.rag.ask", side_effect=rag_ask),
+            patch("agent.agents.rag.rag.rag_tool", return_value=tool_result),
+        ):
+            result = self.send("كم سعر تذكرة معبد الكرنك؟", decision)
         self.assertIn(AR_INSTRUCTION, prompts[0])
-        self.assertEqual(result["response"], "نعم، تحتاج إلى تأشيرة.")
+        self.assertEqual(result["response"], "سعر تذكرة معبد الكرنك 220 جنيهًا.")
 
 
 class ArabicAgentMessageTests(ArabicAssertions, unittest.TestCase):
@@ -253,7 +283,14 @@ class ArabicAgentMessageTests(ArabicAssertions, unittest.TestCase):
             result = validation_module.validation_agent({**_valid_state(), "response_language": "ar"}, groq_client=object())
         self.assertTrue(result["plan_valid"])
         self.assert_arabic(result["response"], allowed=("City Museum", "USD"))
-        self.assertIn("اليوم 1 (2026-11-24): City Museum (25 USD)", result["response"])
+        # The chat summary is short and states the per-person total; the
+        # day-by-day detail lives in the plan card, not in the message.
+        self.assertIn("إجمالي الفرد: 25 USD (≈ 1200 جنيه مصري)", result["response"])
+        self.assertNotIn("Per-person total", result["response"])
+        self.assertLessEqual(
+            len([line for line in result["response"].splitlines() if line.strip()]),
+            6,
+        )
 
 
 class EnglishUnchangedTests(PlanGraphTestCase):
@@ -276,10 +313,10 @@ class EnglishUnchangedTests(PlanGraphTestCase):
         result = self.send("I want to go to Cairo", _decision(destination="Cairo"))
         self.assertEqual(
             result["response"],
-            "Where would you like to start your trip from? How many days will your trip last? "
-            "When will your trip start? How many people are traveling? What is the travelers' nationality? "
-            "What is your approximate budget? Which currency should I use for the budget? "
-            "What are you interested in seeing or doing?",
+            "Got it — Cairo.\n"
+            "A few details and I'll build your plan:\n"
+            "• How many days will your trip last?\n"
+            "• How many people are traveling?",
         )
 
     # 6. Unknown language on a new conversation falls back to English.
@@ -287,7 +324,7 @@ class EnglishUnchangedTests(PlanGraphTestCase):
         self.config = {"configurable": {"thread_id": "unknown"}}
         result = self.send("👍 5", _decision(destination="Cairo"))
         self.assertEqual(result["response_language"], "en")
-        self.assertIn("When will your trip start?", result["response"])
+        self.assertIn("How many days will your trip last?", result["response"])
 
 
 class ChatApiLanguageTests(unittest.TestCase):

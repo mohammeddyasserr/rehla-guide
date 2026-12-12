@@ -1,0 +1,138 @@
+{
+  "_comment": "City display names, aliases, regions, and shared hotel bases. This is DATA, not logic: adding a city to the places table is enough for it to be planned; adding an entry here only improves its Arabic display name, extra aliases, and its hotel base. Cities with the same base share one hotel (for example Cairo and Giza). min_days is the editorial minimum for a meaningful visit (for example Luxor east and west bank) and is read as data by the planner.",
+  "countries": {
+    "Egypt": {
+      "name_ar": "مصر",
+      "aliases": [
+        "egypt",
+        "مصر"
+      ],
+      "default_base": "Cairo",
+      "region": "Egypt"
+    }
+  },
+  "false_friends": [
+    "مصر القديمة",
+    "مصر القديمه",
+    "مصر الجديدة",
+    "مصر الجديده",
+    "old cairo",
+    "new cairo"
+  ],
+  "cities": {
+    "Cairo": {
+      "name_ar": "القاهرة",
+      "aliases": [
+        "cairo",
+        "قاهرة",
+        "قاهره",
+        "القاهرة",
+        "القاهره"
+      ],
+      "region": "Greater Cairo",
+      "base": "greater_cairo",
+      "min_days": 3
+    },
+    "Giza": {
+      "name_ar": "الجيزة",
+      "aliases": [
+        "giza",
+        "جيزة",
+        "جيزه",
+        "الجيزة",
+        "الجيزه"
+      ],
+      "region": "Greater Cairo",
+      "base": "greater_cairo",
+      "min_days": 2
+    },
+    "Luxor": {
+      "name_ar": "الأقصر",
+      "aliases": [
+        "luxor",
+        "أقصر",
+        "اقصر",
+        "الأقصر",
+        "الاقصر"
+      ],
+      "region": "Upper Egypt",
+      "base": "luxor",
+      "min_days": 2
+    },
+    "Aswan": {
+      "name_ar": "أسوان",
+      "aliases": [
+        "aswan",
+        "أسوان",
+        "اسوان"
+      ],
+      "region": "Upper Egypt",
+      "base": "aswan",
+      "min_days": 2
+    },
+    "Alexandria": {
+      "name_ar": "الإسكندرية",
+      "aliases": [
+        "alexandria",
+        "إسكندرية",
+        "اسكندرية",
+        "الإسكندرية",
+        "الاسكندرية"
+      ],
+      "region": "Mediterranean Coast",
+      "base": "alexandria",
+      "min_days": 1
+    },
+    "Hurghada": {
+      "name_ar": "الغردقة",
+      "aliases": [
+        "hurghada",
+        "غردقة",
+        "غردقه",
+        "الغردقة",
+        "الغردقه"
+      ],
+      "region": "Red Sea",
+      "base": "hurghada",
+      "min_days": 1
+    },
+    "Sharm El-Sheikh": {
+      "name_ar": "شرم الشيخ",
+      "aliases": [
+        "sharm el-sheikh",
+        "sharm el sheikh",
+        "sharm",
+        "شرم الشيخ",
+        "شرم"
+      ],
+      "region": "Sinai",
+      "base": "sharm_el_sheikh",
+      "min_days": 1
+    },
+    "Siwa Oasis": {
+      "name_ar": "سيوة",
+      "aliases": [
+        "siwa oasis",
+        "siwa",
+        "واحة سيوة",
+        "سيوة",
+        "سيوه"
+      ],
+      "region": "Western Desert",
+      "base": "siwa_oasis",
+      "min_days": 1
+    },
+    "Saint Catherine": {
+      "name_ar": "سانت كاترين",
+      "aliases": [
+        "saint catherine",
+        "st catherine",
+        "سانت كاترين",
+        "سانت كاثرين"
+      ],
+      "region": "Sinai",
+      "base": "saint_catherine",
+      "min_days": 1
+    }
+  }
+}

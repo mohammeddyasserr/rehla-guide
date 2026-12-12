@@ -68,11 +68,18 @@ def bearer(token):
 class FakeChatGraph:
     def __init__(self):
         self.configs = []
+        self.calls = 0
+        self.failures_remaining = 0
+        self.response_text = "What is your preferred travel date?"
 
     def invoke(self, graph_input, config):
+        self.calls += 1
         self.configs.append(config)
+        if self.failures_remaining:
+            self.failures_remaining -= 1
+            raise RuntimeError("simulated graph failure")
         return {
-            "response": "What is your preferred travel date?",
+            "response": self.response_text,
             "requires_user_input": True,
             "trip_plan": None,
         }
@@ -161,6 +168,32 @@ class ChatOwnershipTests(ChatApiTestCase):
         thread = self.db_session.get(ChatThread, UUID(response.json()["chat_id"]))
         self.assertEqual(thread.owner_id, USER_A)
 
+    def test_each_new_chat_starts_with_a_fresh_thread(self):
+        first = self.post_chat("Plan a trip to Cairo").json()
+        second = self.post_chat("Tell me about Luxor").json()
+
+        self.assertNotEqual(first["chat_id"], second["chat_id"])
+        # Each new chat must run under its own checkpoint thread; otherwise
+        # LangGraph would replay the previous chat's state into the new one.
+        self.assertEqual(
+            [config["configurable"]["thread_id"] for config in self.graph.configs],
+            [first["chat_id"], second["chat_id"]],
+        )
+        first_messages = self.client.get(
+            f"/chats/{first['chat_id']}/messages", headers=bearer(make_token())
+        ).json()
+        second_messages = self.client.get(
+            f"/chats/{second['chat_id']}/messages", headers=bearer(make_token())
+        ).json()
+        self.assertEqual(
+            [message["content"] for message in first_messages],
+            ["Plan a trip to Cairo", "What is your preferred travel date?"],
+        )
+        self.assertEqual(
+            [message["content"] for message in second_messages],
+            ["Tell me about Luxor", "What is your preferred travel date?"],
+        )
+
     def test_user_can_continue_own_thread(self):
         first = self.post_chat("Plan a trip to Cairo").json()
         second = self.post_chat("Five days", chat_id=first["chat_id"])
@@ -226,7 +259,10 @@ class ChatOwnershipTests(ChatApiTestCase):
         self.assertEqual(chats[1]["last_message_role"], "assistant")
         self.assertEqual(chats[1]["last_message_preview"], "reply one")
         self.assertIsNone(chats[2]["last_message_preview"])
-        self.assertEqual(set(chats[0]), {"chat_id", "created_at", "updated_at", "last_message_role", "last_message_preview"})
+        self.assertEqual(
+            set(chats[0]),
+            {"chat_id", "title", "created_at", "updated_at", "last_message_role", "last_message_preview"},
+        )
 
         limited = self.client.get("/chats?limit=1", headers=bearer(make_token())).json()
         self.assertEqual([chat["chat_id"] for chat in limited], [str(newer.thread_id)])
@@ -281,6 +317,118 @@ class ChatOwnershipTests(ChatApiTestCase):
 
         other = self.client.get(f"/chats/{thread.thread_id}/messages", headers=bearer(make_token(USER_B)))
         self.assertEqual(other.status_code, 404)
+
+
+class ChatIdempotencyTests(ChatApiTestCase):
+    def messages_for(self, chat_id):
+        response = self.client.get(
+            f"/chats/{chat_id}/messages", headers=bearer(make_token())
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return [(message["role"], message["content"]) for message in response.json()]
+
+    def test_failed_new_chat_retry_reuses_the_orphan_thread(self):
+        self.graph.failures_remaining = 1
+
+        failed = self.post_chat("Plan a trip to Cairo")
+        self.assertEqual(failed.status_code, 502)
+        chat_id = UUID(failed.headers["x-chat-id"])
+        # The user turn is preserved so the retry can continue it.
+        self.assertEqual(
+            self.messages_for(chat_id),
+            [("user", "Plan a trip to Cairo")],
+        )
+
+        retry = self.post_chat("Plan a trip to Cairo")
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(retry.json()["chat_id"], str(chat_id))
+        self.assertEqual(
+            self.messages_for(chat_id),
+            [
+                ("user", "Plan a trip to Cairo"),
+                ("assistant", "What is your preferred travel date?"),
+            ],
+        )
+        # The retry reused the failed thread instead of creating a second one.
+        threads = (
+            self.db_session.query(ChatThread).filter_by(owner_id=USER_A).all()
+        )
+        self.assertEqual(len(threads), 1)
+
+    def test_failed_existing_chat_retry_does_not_duplicate_the_user_turn(self):
+        first = self.post_chat("Plan a trip to Cairo")
+        chat_id = first.json()["chat_id"]
+        self.graph.failures_remaining = 1
+
+        failed = self.post_chat("Five days", chat_id=chat_id)
+        self.assertEqual(failed.status_code, 502)
+        self.assertEqual(
+            self.messages_for(chat_id),
+            [
+                ("user", "Plan a trip to Cairo"),
+                ("assistant", "What is your preferred travel date?"),
+                ("user", "Five days"),
+            ],
+        )
+
+        retry = self.post_chat("Five days", chat_id=chat_id)
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(
+            self.messages_for(chat_id),
+            [
+                ("user", "Plan a trip to Cairo"),
+                ("assistant", "What is your preferred travel date?"),
+                ("user", "Five days"),
+                ("assistant", "What is your preferred travel date?"),
+            ],
+        )
+
+    def test_completed_turn_retry_returns_stored_answer_without_duplicating(self):
+        first = self.post_chat("Plan a trip to Cairo")
+        chat_id = first.json()["chat_id"]
+        calls_before = self.graph.calls
+
+        self.graph.response_text = "A second, different answer"
+        retry = self.post_chat("Plan a trip to Cairo", chat_id=chat_id)
+
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(retry.json()["message"], "What is your preferred travel date?")
+        self.assertEqual(self.graph.calls, calls_before)  # graph was not re-run
+        self.assertEqual(
+            self.messages_for(chat_id),
+            [
+                ("user", "Plan a trip to Cairo"),
+                ("assistant", "What is your preferred travel date?"),
+            ],
+        )
+
+    def test_failed_new_chat_can_be_retried_with_the_returned_chat_id(self):
+        self.graph.failures_remaining = 1
+
+        failed = self.post_chat("hello")
+        self.assertEqual(failed.status_code, 502)
+        chat_id = failed.headers["x-chat-id"]
+
+        retry = self.post_chat("hello", chat_id=chat_id)
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(
+            self.messages_for(UUID(chat_id)),
+            [
+                ("user", "hello"),
+                ("assistant", "What is your preferred travel date?"),
+            ],
+        )
+
+    def test_failure_before_persistence_leaves_history_unchanged(self):
+        chat_id = self.post_chat("Plan a trip to Cairo").json()["chat_id"]
+        before = self.messages_for(chat_id)
+
+        response = self.post_chat(
+            "hijack", chat_id=chat_id, token=make_token(USER_B)
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.messages_for(chat_id), before)
 
 
 class ChatAuthorizationTests(ChatApiTestCase):
@@ -367,3 +515,50 @@ class TokenVerifierConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_localize_plan_payloads_arabic_warnings():
+    from routes.chats import _localize_plan_payloads
+
+    trip_plan = {
+        "warnings": [
+            "Road routing was unavailable; travel times are straight-line "
+            "estimates, not exact road durations."
+        ],
+        "days": [
+            {
+                "warnings": [],
+                "stops": [
+                    {
+                        "place_name": "المتحف المصري بالتحرير",
+                        "warnings": [
+                            "Egyptian Museum in Tahrir: opening hours are unknown; "
+                            "the visit was not assumed to be closed."
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    budget = {
+        "budget_warnings": [
+            "Egyptian Museum in Tahrir: no foreigner child price is available; "
+            "no child cost was invented."
+        ],
+        "included_places": [
+            {
+                "place_name": "Egyptian Museum in Tahrir",
+                "place_name_ar": "المتحف المصري بالتحرير",
+            }
+        ],
+    }
+
+    plan_ar, budget_ar = _localize_plan_payloads(trip_plan, budget, "ar")
+    assert plan_ar["days"][0]["stops"][0]["warnings"][0].startswith(
+        "المتحف المصري بالتحرير: ساعات العمل غير معروفة"
+    )
+    assert "no foreigner child price" not in budget_ar["budget_warnings"][0]
+    assert "توجيه الطرق غير متاح" in plan_ar["warnings"][0]
+
+    plan_en, budget_en = _localize_plan_payloads(trip_plan, budget, "en")
+    assert plan_en is trip_plan and budget_en is budget

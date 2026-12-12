@@ -221,3 +221,32 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local environment files, backups, and test credentials (never commit)
+.env.*
+!.env.example
+backend/.env.*
+!backend/.env.example
+frontend/.env.*
+!frontend/.env.example
+rehla-test-credentials*
+# Local staging setup helper (never commit)
+OPEN-STAGING-SETUP.cmd
+# Generated staging copy of the Chroma corpus (never commit)
+backend/rag_staging_store/
+
+# Generated QA evidence (large, reproducible with tests/ scripts)
+/FUZZ_FAILURES.md
+/LIVE_PROBE_TRANSCRIPTS.md
+/TRIP_FLOW_TRANSCRIPTS.md
+/FIX_ROUND_TRANSCRIPTS.md
+/qa-artifacts/
+# Historical UI screenshots referenced only by archived audit reports
+/docs/screenshots/
+
+# Generated retrieval indexes (rebuild from the source corpus/ingestion)
+/backend/rag/bm25_corpus.json
+/backend/rag/ingest_manifest.json
+
+# Root ChromaDB local database
+/chroma_db/

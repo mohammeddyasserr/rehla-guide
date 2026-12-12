@@ -1,15 +1,19 @@
 import logging
+from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID, uuid4
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import WithJsonSchema
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from database import get_db
+from importers.ingestion import COMPARED_FIELDS
 from models.place import Place
 from rag.ingestion.indexer import KBIndexer
 from rag.ingestion.loader import PDFFile, delete_pdf, download_pdf, upload_pdf
@@ -19,6 +23,10 @@ from services.auth import AuthenticatedUser, require_app_role
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/places", tags=["admin places"])
 require_admin = require_app_role("admin")
+
+# A single knowledge-base PDF must fit in memory for extraction/indexing.
+# Keep this explicit so oversized uploads fail before any storage/index write.
+MAX_PDF_BYTES = 25 * 1024 * 1024
 
 _WEEKDAYS = {
     "monday",
@@ -53,9 +61,32 @@ class HoursPayload(BaseModel):
     close: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
+PriceStatus = Literal[
+    "known",
+    "foreigner_only",
+    "free",
+    "free_unconfirmed",
+    "unavailable",
+    "conflicting",
+    "unknown",
+]
+HoursStatus = Literal[
+    "parsed",
+    "derived",
+    "verified",
+    "conditional",
+    "trip_based",
+    "conflicting",
+    "unknown",
+]
+
+
 class PlacePayload(BaseModel):
+    external_id: str | None = Field(default=None, min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=200)
+    name_ar: str | None = Field(default=None, max_length=200)
     description: str | None = None
+    description_ar: str | None = None
     city: str = Field(min_length=1, max_length=100)
     address: str | None = None
     category: CategoryPayload
@@ -65,24 +96,31 @@ class PlacePayload(BaseModel):
     opening_hours: dict[str, HoursPayload] = Field(default_factory=dict)
     is_active: bool = True
     average_visit: int | None = Field(default=None, gt=0)
+    price_status: PriceStatus = "unknown"
+    hours_status: HoursStatus = "unknown"
 
     @model_validator(mode="after")
     def validate_opening_days(self) -> "PlacePayload":
         invalid_days = set(self.opening_hours) - _WEEKDAYS
         if invalid_days:
             raise ValueError(f"Invalid opening_hours day(s): {', '.join(sorted(invalid_days))}.")
+        if self.external_id is not None and not self.external_id.strip():
+            raise ValueError("external_id cannot be blank.")
         return self
 
 
 class PlaceCreatedResponse(BaseModel):
     id: str
+    external_id: str
     name: str
     city: str
     documents: list[str]
 
 
 class PlaceResponse(PlaceCreatedResponse):
+    name_ar: str | None = None
     description: str | None = None
+    description_ar: str | None = None
     address: str | None = None
     category: dict[str, object]
     latitude: float | None = None
@@ -91,6 +129,8 @@ class PlaceResponse(PlaceCreatedResponse):
     opening_hours: dict[str, object]
     is_active: bool
     average_visit: int | None = None
+    price_status: PriceStatus
+    hours_status: HoursStatus
 
 
 class PlaceSummaryResponse(BaseModel):
@@ -99,9 +139,17 @@ class PlaceSummaryResponse(BaseModel):
     city: str
 
 
+class VerifyPlacePayload(BaseModel):
+    fields: list[str] = Field(default_factory=list, max_length=30)
+    verified: bool = True
+
+
 class PlaceUpdatePayload(BaseModel):
+    external_id: str | None = Field(default=None, min_length=1, max_length=128)
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    name_ar: str | None = Field(default=None, max_length=200)
     description: str | None = None
+    description_ar: str | None = None
     city: str | None = Field(default=None, min_length=1, max_length=100)
     address: str | None = None
     category: CategoryPayload | None = None
@@ -111,12 +159,26 @@ class PlaceUpdatePayload(BaseModel):
     opening_hours: dict[str, HoursPayload] | None = None
     is_active: bool | None = None
     average_visit: int | None = Field(default=None, gt=0)
+    price_status: PriceStatus | None = None
+    hours_status: HoursStatus | None = None
 
     @model_validator(mode="after")
     def validate_patch(self) -> "PlaceUpdatePayload":
-        for field_name in ("name", "city", "category", "ticket_price", "opening_hours", "is_active"):
+        for field_name in (
+            "external_id",
+            "name",
+            "city",
+            "category",
+            "ticket_price",
+            "opening_hours",
+            "is_active",
+            "price_status",
+            "hours_status",
+        ):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null.")
+        if self.external_id is not None and not self.external_id.strip():
+            raise ValueError("external_id cannot be blank.")
         if self.opening_hours is not None:
             invalid_days = set(self.opening_hours) - _WEEKDAYS
             if invalid_days:
@@ -131,10 +193,14 @@ def create_place(
     admin: AuthenticatedUser = Depends(require_admin),
 ) -> PlaceCreatedResponse:
     place_id = uuid4()
+    external_id = (payload.external_id or "").strip() or f"admin:{place_id}"
     place = Place(
         id=place_id,
+        external_id=external_id,
         name=payload.name.strip(),
+        name_ar=payload.name_ar,
         description=payload.description,
+        description_ar=payload.description_ar,
         city=payload.city.strip(),
         address=payload.address,
         category=payload.category.model_dump(mode="json"),
@@ -144,6 +210,9 @@ def create_place(
         opening_hours={key: hours.model_dump(mode="json") for key, hours in payload.opening_hours.items()},
         is_active=payload.is_active,
         average_visit=payload.average_visit,
+        place_metadata={},
+        price_status=payload.price_status,
+        hours_status=payload.hours_status,
         documents=[],
     )
     try:
@@ -151,6 +220,7 @@ def create_place(
         db.commit()
         return PlaceCreatedResponse(
             id=str(place_id),
+            external_id=external_id,
             name=place.name,
             city=place.city,
             documents=[],
@@ -198,12 +268,18 @@ async def upload_place_documents(
         request_names.add(filename)
 
         try:
-            content = await file.read()
+            content = await file.read(MAX_PDF_BYTES + 1)
         except Exception as exc:
             raise HTTPException(
                 status_code=422,
                 detail=f"Could not read uploaded file: {filename}"
             ) from exc
+
+        if len(content) > MAX_PDF_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"PDF exceeds the {MAX_PDF_BYTES // (1024 * 1024)} MB limit: {filename}",
+            )
 
         if not content.startswith(b"%PDF"):
             raise HTTPException(status_code=422, detail=f"Invalid PDF file: {filename}")
@@ -223,11 +299,12 @@ async def upload_place_documents(
 
             attempted_sources.append((source_path, encoded_path))
 
-            upload_pdf(source_path, content)
+            await run_in_threadpool(upload_pdf, source_path, content)
             uploaded_names.append(filename)
 
-            stats = indexer.build(
-                PDFFile(name=source_path, path=source_path, content=content)
+            stats = await run_in_threadpool(
+                indexer.build,
+                PDFFile(name=source_path, path=source_path, content=content),
             )
 
             if stats.total_docs == 0 or stats.embedded_docs == 0:
@@ -254,12 +331,12 @@ async def upload_place_documents(
 
         for source_path, encoded_path in reversed(attempted_sources):
             try:
-                indexer.delete_source(source_path)
+                await run_in_threadpool(indexer.delete_source, source_path)
             except Exception as cleanup_exc:
                 cleanup_errors.append(f"index cleanup: {cleanup_exc}")
 
             try:
-                delete_pdf(encoded_path)
+                await run_in_threadpool(delete_pdf, encoded_path)
             except Exception as cleanup_exc:
                 cleanup_errors.append(f"storage cleanup: {cleanup_exc}")
 
@@ -280,8 +357,11 @@ async def upload_place_documents(
 def _place_response(place: Place) -> PlaceResponse:
     return PlaceResponse(
         id=str(place.id),
+        external_id=place.external_id,
         name=place.name,
+        name_ar=place.name_ar,
         description=place.description,
+        description_ar=place.description_ar,
         city=place.city,
         address=place.address,
         category=place.category or {},
@@ -291,6 +371,8 @@ def _place_response(place: Place) -> PlaceResponse:
         opening_hours=place.opening_hours or {},
         is_active=place.is_active,
         average_visit=place.average_visit,
+        price_status=place.price_status,
+        hours_status=place.hours_status,
         documents=place.documents or [],
     )
 
@@ -384,6 +466,65 @@ def get_place(
     return _place_response(_get_place_or_404(db, place_id))
 
 
+@router.post("/{place_id}/verify")
+def verify_place(
+    place_id: UUID,
+    payload: VerifyPlacePayload,
+    db: Session = Depends(get_db),
+    admin: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, object]:
+    """Mark all or selected fields as manually verified.
+
+    Dataset ingestion treats verified fields as protected: it flags conflicts
+    instead of overwriting them, and only an explicit administrator resolution
+    can replace the value (with an audit entry).
+    """
+    place = _get_place_or_404(db, place_id)
+    invalid = set(payload.fields) - set(COMPARED_FIELDS)
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown verification field(s): {', '.join(sorted(invalid))}.",
+        )
+
+    metadata = deepcopy(place.place_metadata or {})
+    existing_verified = metadata.get("verified_fields")
+    verified_fields = set(existing_verified) if isinstance(existing_verified, list) else set()
+    if payload.verified:
+        metadata["manual_verified"] = True
+        verified_fields.update(payload.fields)
+        metadata["verified_fields"] = sorted(verified_fields)
+        metadata["verification"] = {
+            **(metadata.get("verification") if isinstance(metadata.get("verification"), dict) else {}),
+            "manual": True,
+            "by": str(admin.user_id),
+            "at": datetime.now(timezone.utc).isoformat(),
+            "fields": sorted(verified_fields),
+        }
+    else:
+        if payload.fields:
+            verified_fields.difference_update(payload.fields)
+        else:
+            verified_fields.clear()
+        metadata["verified_fields"] = sorted(verified_fields)
+        if not verified_fields:
+            metadata.pop("manual_verified", None)
+            metadata.pop("verification", None)
+            metadata.pop("verified_fields", None)
+
+    place.place_metadata = metadata
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not record verification.") from exc
+    return {
+        "place_id": str(place_id),
+        "manual_verified": bool(metadata.get("manual_verified")),
+        "verified_fields": sorted(metadata.get("verified_fields") or []),
+    }
+
+
 @router.patch("/{place_id}", response_model=PlaceResponse)
 def update_place(
     place_id: UUID,
@@ -397,7 +538,7 @@ def update_place(
         raise HTTPException(status_code=422, detail="Provide at least one place field to update.")
 
     for field_name, value in changes.items():
-        if field_name in ("name", "city") and isinstance(value, str):
+        if field_name in ("external_id", "name", "city") and isinstance(value, str):
             value = value.strip()
         setattr(place, field_name, value)
 

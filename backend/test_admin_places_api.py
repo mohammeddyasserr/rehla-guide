@@ -144,7 +144,10 @@ class AdminPlacesApiTests(unittest.TestCase):
         self.addCleanup(self.download_patch.stop)
 
     def _create_place(self):
-        return self.client.post("/admin/places", json=VALID_PLACE)
+        return self._create_place_with(VALID_PLACE)
+
+    def _create_place_with(self, payload):
+        return self.client.post("/admin/places", json=payload)
 
     def _upload(self, place_id, filenames=("guide-one.pdf", "guide-two.pdf")):
         files = [
@@ -165,6 +168,32 @@ class AdminPlacesApiTests(unittest.TestCase):
         self.assertEqual(self.db.rollbacks, 0)
         self.assertEqual(self.uploaded_paths, [])
         self.assertEqual(self.db.added[0].opening_hours.keys(), {"monday", "friday"})
+
+    def test_create_place_persists_external_id_bilingual_fields_and_statuses(self):
+        payload = {
+            **VALID_PLACE,
+            "external_id": "citadel_001",
+            "name_ar": "قلعة صلاح الدين",
+            "description_ar": "قلعة تاريخية في القاهرة.",
+            "price_status": "known",
+            "hours_status": "derived",
+        }
+
+        response = self._create_place_with(payload)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["external_id"], "citadel_001")
+        place = self.db.added[0]
+        self.assertEqual(place.name_ar, "قلعة صلاح الدين")
+        self.assertEqual(place.description_ar, "قلعة تاريخية في القاهرة.")
+        self.assertEqual(place.price_status, "known")
+        self.assertEqual(place.hours_status, "derived")
+
+    def test_create_place_generates_external_id_when_omitted(self):
+        response = self._create_place()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["external_id"].startswith("admin:"))
 
     def test_upload_multiple_pdfs_and_persist_filenames(self):
         create_response = self._create_place()
@@ -203,6 +232,19 @@ class AdminPlacesApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.db.commits, 0)
         self.assertEqual(self.uploaded_paths, [])
+
+    def test_upload_rejects_pdf_over_the_configured_size_limit(self):
+        place_id = self._create_place().json()["id"]
+
+        with patch.object(places_route, "MAX_PDF_BYTES", 8):
+            response = self.client.post(
+                f"/admin/places/{place_id}/documents",
+                files=[("files", ("too-large.pdf", b"%PDF-1.7 too large", "application/pdf"))],
+            )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(self.uploaded_paths, [])
+        self.assertEqual(len(self.indexer.deleted_sources), 0)
 
     def test_upload_requires_existing_place(self):
         response = self._upload(str(uuid4()))

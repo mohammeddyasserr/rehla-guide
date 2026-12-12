@@ -28,16 +28,6 @@ def _stub_missing_heavy_modules() -> None:
         stub = types.ModuleType("agent.tools.rag_tool")
         stub.rag_tool = lambda **_kwargs: {"results": []}
         sys.modules["agent.tools.rag_tool"] = stub
-    try:
-        from ortools.constraint_solver import pywrapcp, routing_enums_pb2  # noqa: F401
-    except ImportError:
-        ortools = types.ModuleType("ortools")
-        solver = types.ModuleType("ortools.constraint_solver")
-        solver.pywrapcp = types.ModuleType("pywrapcp")
-        solver.routing_enums_pb2 = types.ModuleType("routing_enums_pb2")
-        ortools.constraint_solver = solver
-        sys.modules["ortools"] = ortools
-        sys.modules["ortools.constraint_solver"] = solver
 
 
 _stub_missing_heavy_modules()
@@ -53,6 +43,7 @@ from agent.agents.orchestrator.agent import (  # noqa: E402
 )
 from agent.agents.rag import rag as rag_module  # noqa: E402
 from agent.graph.main_graph import compose_response, create_graph  # noqa: E402
+from agent.i18n import t  # noqa: E402
 
 
 VISA_QUESTION = "Do I need a visa to travel to Egypt?"
@@ -74,6 +65,8 @@ class FakeLLM:
     def __init__(self):
         self.decisions = []
         self.rag_questions = []
+        self.call_tools = False
+        self.rag_answer = VISA_ANSWER
 
     def orchestrator_ask(self, **kwargs):
         if kwargs.get("response_model") is OrchestratorDecision:
@@ -83,7 +76,7 @@ class FakeLLM:
     def rag_ask(self, **kwargs):
         latest = kwargs["user_message"].split("Latest question:\n", 1)[1]
         self.rag_questions.append(latest)
-        return VISA_ANSWER
+        return self.rag_answer
 
 
 class CombinedTurnGraphTests(unittest.TestCase):
@@ -115,27 +108,30 @@ class CombinedTurnGraphTests(unittest.TestCase):
         message = "I'm traveling to Cairo in March. Also, do I need a visa?"
         result = self.send(message, _decision("plan", VISA_QUESTION, destination="Cairo"))
 
-        # RAG received only the extracted question, not the combined message.
-        self.assertEqual(self.llm.rag_questions, [VISA_QUESTION])
-        self.assertEqual(result["knowledge_answer"], VISA_ANSWER)
+        # The separated visa question reaches RAG, but the corpus has no visa
+        # evidence, so the deterministic "not covered" answer is returned.
+        self.assertIn("does not cover visas", result["knowledge_answer"])
         self.assertEqual(result["trip_requirements"]["destination"], "Cairo")
-        self.assertIn("start_date", result["missing_information"])
+        # G4: only duration and travellers are still required. An ambiguous
+        # month is not guessed; the trip starts tomorrow by default.
+        self.assertNotIn("start_date", result["missing_information"])
+        self.assertTrue(result["trip_requirements"].get("start_date_assumed"))
+        self.assertIn("duration_days", result["missing_information"])
+        self.assertIn("traveler_count", result["missing_information"])
         self.assertTrue(result["requires_user_input"])
 
     def test_combined_message_response_contains_answer_and_clarification(self):
         message = "I'm traveling to Cairo in March. Also, do I need a visa?"
         result = self.send(message, _decision("plan", VISA_QUESTION, destination="Cairo"))
 
-        self.assertIn(START_DATE_QUESTION, result["clarification_prompt"])
-        self.assertEqual(
-            result["response"],
-            f"{VISA_ANSWER}\n\n{result['clarification_prompt']}",
-        )
+        self.assertIn(t("en", "ask.duration_days"), result["clarification_prompt"])
+        self.assertIn("does not cover visas", result["response"])
+        self.assertIn(result["clarification_prompt"], result["response"])
 
     def test_trip_only_message_skips_rag(self):
         result = self.send(
-            "Plan 5 days in Luxor for 2 people",
-            _decision("plan", destination="Luxor", duration_days=5, traveler_count=2),
+            "Plan 5 days in Luxor",
+            _decision("plan", destination="Luxor", duration_days=5),
         )
 
         self.assertEqual(self.llm.rag_questions, [])
@@ -151,16 +147,15 @@ class CombinedTurnGraphTests(unittest.TestCase):
 
         second = self.send("Do I need a visa?", _decision("rag", VISA_QUESTION))
 
-        self.assertEqual(self.llm.rag_questions, [VISA_QUESTION])
-        self.assertEqual(second["response"], VISA_ANSWER)
+        self.assertIn("does not cover visas", second["response"])
         # The collector would re-ask for the missing fields; it must not run.
         self.assertIsNone(second["clarification_prompt"])
         self.assertEqual(second["trip_requirements"], first["trip_requirements"])
 
     def test_pending_requirements_survive_rag_answer(self):
         first = self.send(
-            "Aswan for 3 days",
-            _decision("plan", destination="Aswan", duration_days=3),
+            "Aswan please",
+            _decision("plan", destination="Aswan"),
         )
         self.send("Do I need a visa?", _decision("rag", VISA_QUESTION))
 
@@ -171,12 +166,12 @@ class CombinedTurnGraphTests(unittest.TestCase):
         # The next trip answer continues from the preserved requirements.
         third = self.send("2 travelers", _decision("plan", traveler_count=2))
         self.assertEqual(third["trip_requirements"]["destination"], "Aswan")
-        self.assertEqual(third["trip_requirements"]["duration_days"], 3)
         self.assertEqual(third["trip_requirements"]["traveler_count"], 2)
         self.assertIsNone(third["knowledge_answer"])
 
     def test_ambiguous_month_is_not_guessed_as_start_date(self):
-        # Even if the model returns a non-exact value, the collector drops it.
+        # Even if the model returns a non-exact value, the collector drops it
+        # and uses the safe tomorrow default instead of inventing a month.
         for value in ("March", "2027-03", "2027-02-30"):
             with self.subTest(value=value):
                 self.config = {"configurable": {"thread_id": f"ambiguous-{value}"}}
@@ -184,9 +179,11 @@ class CombinedTurnGraphTests(unittest.TestCase):
                     "I'm traveling to Cairo in March",
                     _decision("plan", destination="Cairo", start_date=value),
                 )
-                self.assertNotIn("start_date", result["trip_requirements"])
-                self.assertIn("start_date", result["missing_information"])
-                self.assertIn(START_DATE_QUESTION, result["response"])
+                self.assertNotEqual(result["trip_requirements"].get("start_date"), value)
+                self.assertTrue(result["trip_requirements"].get("start_date_assumed"))
+                self.assertNotIn("start_date", result["missing_information"])
+                self.assertNotIn(START_DATE_QUESTION, result["response"])
+                self.assertIn(t("en", "ask.duration_days"), result["response"])
 
     def test_exact_start_date_is_kept(self):
         result = self.send(
@@ -203,6 +200,165 @@ class CombinedTurnGraphTests(unittest.TestCase):
         self.assertEqual(result["response"], "Hello! How can I help with your trip?")
         self.assertEqual(self.llm.rag_questions, [])
         self.assertEqual(result["trip_requirements"], first["trip_requirements"])
+
+    def test_arabic_recommendation_returns_rag_answer_with_citations(self):
+        # Target lifecycle: Arabic recommendation -> RAG -> retrieval -> answer
+        # -> citations, with no collector questionnaire even though the router
+        # may also extract a destination.
+        self.llm.call_tools = True
+        self.llm.rag_answer = "أهرامات الجيزة من أشهر المعالم السياحية في القاهرة."
+        retrieval = {
+            "query": "أهم الأماكن السياحية في القاهرة",
+            "documents": ["أهرامات الجيزة من أشهر المعالم السياحية في القاهرة."],
+            "results": [
+                {
+                    "doc_id": "cairo_giza_ar",
+                    "content": "أهرامات الجيزة من أشهر المعالم السياحية في القاهرة.",
+                    "collection": "history",
+                    "section": "history",
+                    "score": 0.91,
+                    "source_type": "dense_retrieval",
+                    "source": {"source_file": "audit_cairo_ar.md", "language": "ar"},
+                }
+            ],
+            "methods_used": ["dense", "sparse"],
+        }
+        patcher = patch.object(rag_module, "rag_tool", return_value=retrieval)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        result = self.send(
+            "رشحلي أهم الأماكن السياحية في القاهرة.",
+            _decision(
+                "rag",
+                "What are the top tourist attractions in Cairo?",
+                destination="Cairo",
+            ),
+        )
+
+        self.assertEqual(self.llm.rag_questions, ["What are the top tourist attractions in Cairo?"])
+        self.assertEqual(
+            result["knowledge_answer"],
+            "أهرامات الجيزة من أشهر المعالم السياحية في القاهرة.",
+        )
+        self.assertEqual(result["response_language"], "ar")
+        self.assertIsNone(result["clarification_prompt"])
+        self.assertFalse(result["requires_user_input"])
+        self.assertEqual(len(result["rag_citations"]), 1)
+        citation = result["rag_citations"][0]
+        self.assertEqual(citation["doc_id"], "cairo_giza_ar")
+        self.assertEqual(citation["query"], "أهم الأماكن السياحية في القاهرة")
+        self.assertEqual(citation["source"]["language"], "ar")
+        # Destination extracted by the router must not force an itinerary plan.
+        self.assertEqual(result["workflow_type"], "rag")
+
+
+class PlanContextRecommendationTests(unittest.TestCase):
+    """A recommendation must not inherit a planning clarification."""
+
+    ARABIC_QUERY = "أشهر المعالم السياحية التي يمكن زيارتها في القاهرة"
+    PLAN_QUESTION = (
+        "هل تريد إضافة هذه المعالم إلى خطتك الحالية لمدة 7 أيام "
+        "في القاهرة والأقصر وأسوان؟"
+    )
+
+    def setUp(self):
+        self.llm = FakeLLM()
+        self.llm.call_tools = True
+        patchers = [
+            patch.object(orchestrator_module, "ask", side_effect=self.llm.orchestrator_ask),
+            patch.object(rag_module, "ask", side_effect=self.llm.rag_ask),
+            patch.object(
+                rag_module,
+                "rag_tool",
+                return_value={
+                    "query": "Cairo attractions",
+                    "documents": ["The Egyptian Museum is in Cairo."],
+                    "results": [
+                        {
+                            "doc_id": "cairo_1",
+                            "content": "The Egyptian Museum is in Cairo.",
+                            "collection": "places",
+                            "section": "history",
+                            "score": 0.9,
+                            "source_type": "dense_retrieval",
+                            "source": {"source_file": "cairo.md"},
+                        }
+                    ],
+                    "methods_used": ["dense", "sparse"],
+                },
+            ),
+        ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.graph = create_graph(MemorySaver(), groq_client=object(), embedder=None)
+        self.config = {"configurable": {"thread_id": "plan-context"}}
+        self.prior_plan = {
+            "trip_requirements": {
+                "destination": "Egypt",
+                "duration_days": 7,
+                "start_date": "2027-03-15",
+                "traveler_count": 2,
+                "nationality": "egyptian",
+                "budget_amount": 8000,
+                "budget_currency": "EGP",
+                "interests": ["history"],
+            },
+            "trip_plan": {"days": [{"day": 1, "places": ["Egyptian Museum"]}]},
+            "plan_valid": True,
+            "budget_summary": {
+                "included_places": [
+                    {"place_id": "1", "place_name": "Egyptian Museum"}
+                ]
+            },
+        }
+
+    def test_recommendation_with_existing_plan_stays_rag_only(self):
+        self.llm.rag_answer = "المتحف المصري في القاهرة."
+        self.llm.decisions.append(
+            OrchestratorDecision(
+                intent="plan",
+                trip_updates=TripRequirements(),
+                knowledge_question=self.ARABIC_QUERY,
+                clarification_question=self.PLAN_QUESTION,
+            )
+        )
+
+        result = self.graph.invoke(
+            {
+                "messages": [{"role": "user", "content": self.ARABIC_QUERY}],
+                **self.prior_plan,
+            },
+            config=self.config,
+        )
+
+        self.assertEqual(result["workflow_type"], "rag")
+        self.assertIsNone(result["clarification_prompt"])
+        self.assertFalse(result["requires_user_input"])
+        self.assertEqual(result["response"], "المتحف المصري في القاهرة.")
+        self.assertEqual(self.llm.rag_questions, [self.ARABIC_QUERY])
+
+    def test_genuine_plan_change_keeps_its_clarification(self):
+        message = "Make my plan cheaper, and what is the weather in Cairo?"
+        self.llm.decisions.append(
+            OrchestratorDecision(
+                intent="plan",
+                trip_updates=TripRequirements(),
+                knowledge_question="What is the weather in Cairo?",
+                clarification_question="How much cheaper?",
+            )
+        )
+
+        result = self.graph.invoke(
+            {"messages": [{"role": "user", "content": message}], **self.prior_plan},
+            config=self.config,
+        )
+
+        self.assertEqual(result["workflow_type"], "revise")
+        self.assertEqual(result["clarification_prompt"], "How much cheaper?")
+        self.assertIn("does not cover weather", result["response"])
+        self.assertIn("How much cheaper?", result["response"])
 
 
 class ComposeResponseTests(unittest.TestCase):
@@ -223,11 +379,22 @@ class ComposeResponseTests(unittest.TestCase):
 
 
 class NormalizeDecisionTests(unittest.TestCase):
-    def test_trip_updates_force_plan_intent(self):
+    def test_planning_updates_force_plan_intent(self):
+        intent, updates, question = _normalize_decision(
+            _decision("rag", VISA_QUESTION, destination="Cairo", duration_days=3), "msg"
+        )
+        self.assertEqual(
+            (intent, updates, question),
+            ("plan", {"destination": "Cairo", "duration_days": 3}, VISA_QUESTION),
+        )
+
+    def test_destination_only_recommendation_stays_rag(self):
+        # "recommend places in Cairo" may extract a destination, but that must
+        # not turn a knowledge question into an itinerary questionnaire.
         intent, updates, question = _normalize_decision(
             _decision("rag", VISA_QUESTION, destination="Cairo"), "msg"
         )
-        self.assertEqual((intent, updates, question), ("plan", {"destination": "Cairo"}, VISA_QUESTION))
+        self.assertEqual((intent, updates, question), ("rag", {"destination": "Cairo"}, VISA_QUESTION))
 
     def test_rag_without_question_uses_latest_message(self):
         self.assertEqual(
@@ -235,8 +402,17 @@ class NormalizeDecisionTests(unittest.TestCase):
             ("rag", {}, "Is Luxor safe?"),
         )
 
-    def test_failure_defaults_to_plan_without_updates(self):
-        self.assertEqual(_normalize_decision(None, "anything"), ("plan", {}, None))
+    def test_failure_uses_deterministic_fallback(self):
+        # When the LLM is unavailable, a recommendation stays on the RAG path
+        # instead of becoming a trip-planning questionnaire.
+        self.assertEqual(
+            _normalize_decision(None, "Recommend the best places in Cairo."),
+            ("rag", {}, "Recommend the best places in Cairo."),
+        )
+        self.assertEqual(
+            _normalize_decision(None, "Plan a 3-day trip to Cairo.")[0],
+            "plan",
+        )
 
     def test_no_client_skips_llm(self):
         self.assertIsNone(orchestrator_module._interpret({"messages": []}, None))

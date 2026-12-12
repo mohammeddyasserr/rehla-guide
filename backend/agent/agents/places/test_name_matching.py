@@ -56,8 +56,8 @@ def test_places_agent_includes_candidates_in_clarification_request():
         {
             "requested_name": "Egyptian",
             "options": [
-                {"id": "1", "name": "Egyptian Museum"},
-                {"id": "2", "name": "Grand Egyptian Museum"},
+                {"id": "1", "name": "Egyptian Museum", "name_ar": None},
+                {"id": "2", "name": "Grand Egyptian Museum", "name_ar": None},
             ],
         },
     ]
@@ -68,13 +68,19 @@ def test_places_agent_includes_candidates_in_clarification_request():
     )
 
 
-def test_places_agent_drops_places_the_user_removed():
-    with patch("agent.agents.places.agent.get_places", return_value=PLACES):
+def test_places_agent_does_not_reseed_the_previous_selection():
+    # Everything is rebuilt from the current requirements: an old must-visit
+    # priority is not reused, and a city with places never yields an empty,
+    # "no places" result just because the interest filter matched nothing.
+    with (
+        patch("agent.agents.places.agent.get_places", return_value=PLACES),
+        patch("agent.agents.places.agent.search_places", return_value=[]),
+    ):
         result = places_agent({
             "trip_requirements": {
                 "destination": "Cairo",
                 "must_visit_places": ["Cairo Tower"],
-                "interests": [],
+                "interests": ["history"],
             },
             "selected_places": [
                 {"id": "1", "priority": "must_visit"},
@@ -82,9 +88,30 @@ def test_places_agent_drops_places_the_user_removed():
             ],
         })
 
-    assert result["selected_places"] == [
-        {"id": "3", "priority": "must_visit"},
-    ]
+    priorities = {place["id"]: place["priority"] for place in result["selected_places"]}
+    assert priorities["3"] == "must_visit"
+    # The stale must-visit on place 1 is not reused.
+    assert priorities.get("1") != "must_visit"
+    assert result["requires_user_input"] is False
+
+
+def test_places_agent_never_readds_an_excluded_place():
+    with (
+        patch("agent.agents.places.agent.get_places", return_value=PLACES),
+        patch("agent.agents.places.agent.search_places", return_value=[]),
+    ):
+        result = places_agent({
+            "trip_requirements": {
+                "destination": "Cairo",
+                "must_visit_places": ["Cairo Tower"],
+                "interests": ["history"],
+                "excluded_place_ids": ["1"],
+            },
+        })
+
+    ids = {place["id"] for place in result["selected_places"]}
+    assert "1" not in ids
+    assert "3" in ids
 
 
 def test_places_agent_asks_for_a_corrected_name_when_there_are_no_candidates():

@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, Uuid, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
@@ -42,6 +43,14 @@ class ChatMessage(Base):
     )
     role: Mapped[str] = mapped_column(Text, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # Structured parts of an assistant turn. Stored with the message so that a
+    # reload shows the same plan, budget, warnings, sources and language that
+    # the live response had (instead of losing them).
+    trip_plan: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    budget_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    warnings: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    citations: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    response_language: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

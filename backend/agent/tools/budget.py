@@ -8,6 +8,9 @@ from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 import json
+import time
+
+from agent.tools import currency as currency_tools
 
 
 
@@ -45,6 +48,11 @@ def knapsack_optimizer(
     }
 
     for place in places:
+
+        if place.get("total_cost") is None:
+            # Unknown prices are handled by the caller; they are never a zero
+            # cost here because that would silently understate the budget.
+            continue
 
         cost = Decimal(str(place["total_cost"]))
 
@@ -186,8 +194,12 @@ def get_selected_places(selected_places: list[dict]) -> list[dict]:
             result.append({
                 "id": str(place.id),
                 "name": place.name,
+                "name_ar": getattr(place, "name_ar", None),
+                "external_id": getattr(place, "external_id", None),
                 "ticket_price": place.ticket_price,
                 "average_visit": place.average_visit,
+                "price_status": getattr(place, "price_status", "unknown"),
+                "hours_status": getattr(place, "hours_status", "unknown"),
                 "priority": priorities[place_id],
             })
 
@@ -225,7 +237,21 @@ def calculate_place_cost(
     nationality: str,
     target_currency: str
 ) -> dict:
-    """Calculate a place's ticket cost in the user's currency."""
+    """Calculate a place's ticket cost in the user's currency.
+
+    Missing or conflicting prices never crash the whole budget and are never
+    turned into a zero cost. The result always carries structured uncertainty:
+
+    * ``total_cost`` is the sum of the prices that *are* known, or ``None``
+      when no usable price exists at all.
+    * ``priced`` is True only when every requested visitor has a known price.
+    * ``unknown_components`` lists what could not be priced
+      (``adult_price``, ``child_price``, ``currency_conversion``).
+    * ``price_status`` is ``priced``, ``partial`` or ``unknown``.
+
+    Programming errors (invalid counts or an unknown nationality) still raise,
+    because they indicate a bug in the caller rather than missing tourism data.
+    """
 
     if travelers_count < 1:
         raise ValueError("Travelers count must be at least 1")
@@ -240,6 +266,8 @@ def calculate_place_cost(
     adults_count = travelers_count - children_count
 
     ticket_prices = place.get("ticket_price") or {}
+    if not isinstance(ticket_prices, dict):
+        ticket_prices = {}
 
     nationality_key = normalize_nationality(nationality)
     if nationality_key is None:
@@ -251,64 +279,140 @@ def calculate_place_cost(
     adult_ticket = ticket_prices.get(adult_key)
     child_ticket = ticket_prices.get(child_key)
 
-    if adults_count > 0 and not adult_ticket:
-        raise ValueError(
-            f"Missing adult price for {place['name']} "
-            f"(nationality: {nationality_key})"
-        )
+    unknown_components: list[str] = []
+    warnings: list[str] = []
+    # Source amount and currency for every component that converted, so the
+    # plan can also state the local (source) equivalent after conversion.
+    native_prices: dict[str, tuple[Decimal, str]] = {}
+    # The conversion quote is kept so the budget summary can show the same
+    # rate, source, and date that produced every ticket cost.
+    rate_quotes: list[dict] = []
 
-    if children_count > 0 and not child_ticket:
-        raise ValueError(
-            f"Missing child price for {place['name']} "
-            f"(nationality: {nationality_key})"
-        )
-
-    def convert_ticket(ticket: dict | None) -> Decimal:
-
+    def convert_ticket(ticket: dict | None, component: str) -> Decimal | None:
         if not ticket:
-            return Decimal("0")
+            return None
 
         amount = ticket.get("amount")
         source_currency = ticket.get("currency")
 
         if amount is None:
-            raise ValueError(f"Missing ticket amount for {place['name']}")
+            warnings.append(
+                f"{place['name']}: {component} has no amount; it was not priced."
+            )
+            return None
 
         if not source_currency:
-            raise ValueError(f"Missing ticket currency for {place['name']}")
+            warnings.append(
+                f"{place['name']}: {component} has no currency; it was not priced."
+            )
+            return None
 
-        source_currency = source_currency.upper()
+        source_currency = str(source_currency).upper()
 
-        conversion = convert_currency(
-            amount=Decimal(str(amount)),
-            from_currency=source_currency,
-            to_currency=target_currency
-        )
+        try:
+            conversion = convert_currency(
+                amount=Decimal(str(amount)),
+                from_currency=source_currency,
+                to_currency=target_currency,
+            )
+        except (ValueError, ArithmeticError, OSError) as exc:
+            warnings.append(
+                f"{place['name']}: could not convert {source_currency} to "
+                f"{target_currency} ({exc}); the cost stays unknown."
+            )
+            return None
 
+        native_prices[component] = (Decimal(str(amount)), source_currency)
+        if isinstance(conversion.get("rate_quote"), dict):
+            rate_quotes.append(conversion["rate_quote"])
         return Decimal(str(conversion["converted_amount"]))
 
-    adult_price = convert_ticket(adult_ticket)
-    child_price = convert_ticket(child_ticket)
+    adult_price: Decimal | None = Decimal("0")
+    if adults_count > 0:
+        adult_price = convert_ticket(adult_ticket, "adult ticket")
+        if adult_price is None:
+            adult_price = None
+            unknown_components.append("adult_price")
+            if nationality_key == "egyptian" and any(
+                key.startswith("foreigner_") for key in ticket_prices
+            ):
+                warnings.append(
+                    f"{place['name']}: only foreign-visitor prices are "
+                    "available, so the Egyptian adult price is unknown."
+                )
+            else:
+                warnings.append(
+                    f"{place['name']}: no {nationality_key} adult price is "
+                    "available."
+                )
 
-    # Now all calculations use Decimal
-    total_cost = (
-        adult_price * adults_count
-        + child_price * children_count
-    )
+    child_price: Decimal | None = Decimal("0")
+    if children_count > 0:
+        child_price = convert_ticket(child_ticket, "child ticket")
+        if child_price is None:
+            child_price = None
+            unknown_components.append("child_price")
+            warnings.append(
+                f"{place['name']}: no {nationality_key} child price is "
+                "available; no child cost was invented."
+            )
+
+    known_total = Decimal("0")
+    has_any_price = False
+    if adult_price is not None and adults_count > 0:
+        known_total += adult_price * adults_count
+        has_any_price = True
+    if child_price is not None and children_count > 0:
+        known_total += child_price * children_count
+        has_any_price = True
+
+    total_cost = str(known_total) if has_any_price else None
+    priced = has_any_price and not unknown_components
+
+    # The same known tickets expressed in their source currency. Ticket data is
+    # stored in Egypt's local currency, so this lets the plan show the EGP
+    # equivalent of a total quoted in the traveller's currency. Mixed source
+    # currencies are left out rather than summed without a rate.
+    native_total_cost = None
+    native_currency = None
+    native_currencies = {currency for _, currency in native_prices.values()}
+    if has_any_price and len(native_currencies) == 1:
+        native_currency = next(iter(native_currencies))
+        native_total = Decimal("0")
+        if "adult ticket" in native_prices and adults_count > 0:
+            native_total += native_prices["adult ticket"][0] * adults_count
+        if "child ticket" in native_prices and children_count > 0:
+            native_total += native_prices["child ticket"][0] * children_count
+        native_total_cost = str(native_total)
 
     return {
         "place_id": place["id"],
         "place_name": place["name"],
         "adults_count": adults_count,
         "children_count": children_count,
-        "adult_unit_price": str(adult_price),
-        "child_unit_price": str(child_price),
-        "total_cost": str(total_cost),
-        "currency": target_currency
+        "adult_unit_price": str(adult_price) if adult_price is not None else None,
+        "child_unit_price": str(child_price) if child_price is not None else None,
+        "total_cost": total_cost,
+        "native_total_cost": native_total_cost,
+        "native_currency": native_currency,
+        "currency": target_currency,
+        "rate_quote": rate_quotes[0] if rate_quotes else None,
+        "priced": priced,
+        "price_status": "priced" if priced else "partial" if has_any_price else "unknown",
+        "unknown_components": list(unknown_components),
+        "warnings": warnings,
     }
 
 
 
+
+
+# Successful rates are reused for the process lifetime. A failed pair is
+# remembered briefly so a plan with many places does not wait 10 seconds per
+# ticket on the same unreachable service.
+_RATE_CACHE: dict[tuple[str, str], Decimal] = {}
+_RATE_FAILED_AT: dict[tuple[str, str], float] = {}
+_RATE_FAILURE_TTL_S = 60.0
 
 
 def get_exchange_rate(
@@ -322,6 +426,15 @@ def get_exchange_rate(
 
     if from_currency == to_currency:
         return Decimal("1")
+
+    key = (from_currency, to_currency)
+    cached = _RATE_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    failed_at = _RATE_FAILED_AT.get(key)
+    if failed_at is not None and time.monotonic() - failed_at < _RATE_FAILURE_TTL_S:
+        raise ValueError("Exchange rate service is temporarily unavailable.")
 
     url = (
         f"https://api.frankfurter.dev/v2/rate/"
@@ -340,16 +453,29 @@ def get_exchange_rate(
         if not data.get("rate"):
             raise ValueError("Exchange rate not found.")
 
-        return Decimal(str(data["rate"]))
+        rate = Decimal(str(data["rate"]))
+        _RATE_CACHE[key] = rate
+        _RATE_FAILED_AT.pop(key, None)
+        return rate
 
     except HTTPError as e:
+        _RATE_FAILED_AT[key] = time.monotonic()
         raise ValueError(
             f"Frankfurter API error: HTTP {e.code}"
         ) from e
 
     except URLError as e:
+        _RATE_FAILED_AT[key] = time.monotonic()
         raise ValueError(
             "Could not connect to Frankfurter API."
+        ) from e
+
+    except (TimeoutError, OSError) as e:
+        _RATE_FAILED_AT[key] = time.monotonic()
+        # A slow or unreachable rate service must not take the whole plan down.
+        # The caller treats a failed conversion as an unknown price instead.
+        raise ValueError(
+            "Could not reach the Frankfurter API in time."
         ) from e
 
 
@@ -359,30 +485,47 @@ def convert_currency(
     to_currency: str,
     exchange_rate: Decimal | None = None
 ) -> dict:
-    """Convert currency using a provided exchange rate."""
+    """Convert with the shared arithmetic and attach rate metadata.
 
-    amount = Decimal(str(amount))
+    A live rate is preferred. If the FX service cannot be reached, the
+    configured approximate rate is used instead so a plan is never blocked by
+    the rate service; the quote is marked ``approximate`` for the UI.
+    """
+    source = currency_tools.normalize_currency(from_currency)
+    target = currency_tools.normalize_currency(to_currency)
 
-    if amount < 0:
-        raise ValueError("Amount cannot be negative.")
-
-    if from_currency.upper() == to_currency.upper():
-        rate = Decimal("1")
-    else:
-        rate = exchange_rate or get_exchange_rate(
-            from_currency,
-            to_currency
+    if exchange_rate is not None:
+        return currency_tools.convert(
+            amount,
+            source,
+            target,
+            rate=exchange_rate,
+            rate_quote=currency_tools.provided_quote(source, target, Decimal(str(exchange_rate))),
         )
 
-    converted_amount = amount * rate
+    if source == target:
+        return currency_tools.convert(amount, source, target)
 
-    return {
-        "original_amount": str(amount),
-        "original_currency": from_currency.upper(),
-        "converted_amount": str(converted_amount),
-        "target_currency": to_currency.upper(),
-        "exchange_rate": str(rate)
-    }
+    try:
+        rate = get_exchange_rate(source, target)
+    except (ValueError, ArithmeticError, OSError):
+        # The plan still works with a clearly-labelled approximate rate.
+        fallback = currency_tools.fallback_quote(source, target)
+        return currency_tools.convert(
+            amount,
+            source,
+            target,
+            rate=Decimal(str(fallback["rate"])),
+            rate_quote=fallback,
+        )
+
+    return currency_tools.convert(
+        amount,
+        source,
+        target,
+        rate=rate,
+        rate_quote=currency_tools.live_quote(source, target, rate),
+    )
 
 
 def optimize_places(
@@ -416,9 +559,13 @@ def optimize_places(
         and str(p["place_id"]) not in must_visit_ids
     ])
 
-    # Calculate required places cost
+    def known_cost(place: dict) -> Decimal:
+        value = place.get("total_cost")
+        return Decimal(str(value)) if value is not None else Decimal("0")
+
+    # Calculate required places cost from the prices that are actually known.
     required_cost = sum(
-        (Decimal(str(p["total_cost"])) for p in must_visit),
+        (known_cost(p) for p in must_visit),
         Decimal("0")
     )
 
@@ -434,8 +581,14 @@ def optimize_places(
 
     else:
 
+        # Only places with a known cost can be optimised. Places whose price is
+        # unknown are kept out of the knapsack so they are never treated as
+        # free; the caller reports them explicitly.
+        optional_priced = [p for p in optional if p.get("total_cost") is not None]
+        optional_unpriced = [p for p in optional if p.get("total_cost") is None]
+
         optional_result = knapsack_optimizer(
-            optional,
+            optional_priced,
             remaining_budget
         )
 
@@ -444,12 +597,12 @@ def optimize_places(
             + optional_result["included_places"]
         )
 
-        excluded = optional_result["excluded_places"]
+        excluded = optional_result["excluded_places"] + optional_unpriced
 
         requires_user_decision = False
 
     total_cost = sum(
-        (Decimal(str(p["total_cost"])) for p in included),
+        (known_cost(p) for p in included),
         Decimal("0")
     )
 

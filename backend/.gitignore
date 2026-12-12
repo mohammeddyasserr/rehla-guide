@@ -227,3 +227,9 @@ __marimo__/
 
 .sqlite3
 .bin
+
+# Local ChromaDB
+chroma_db/
+
+# Root ChromaDB local database
+/chroma_db/

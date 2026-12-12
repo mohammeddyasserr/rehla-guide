@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Test runner used by the automated suites.
+pytest>=8,<9
+# TestClient transport for the API tests.
+httpx>=0.27,<1
