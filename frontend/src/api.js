@@ -25,7 +25,9 @@ export async function apiRequest(path, { token, body, ...options } = {}) {
     const message = Array.isArray(detail)
       ? detail.map((item) => item.msg).join(', ')
       : detail || payload?.message || `Request failed (${response.status}).`
-    throw new Error(message)
+    const error = new Error(message)
+    error.status = response.status
+    throw error
   }
   return payload
 }

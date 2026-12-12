@@ -21,7 +21,11 @@ _YA_HAMZA = re.compile("ئ")
 _TA_MARBUTA = re.compile("ة")
 _ALEF_MAQSURA = re.compile("ى")
 
-_TOKEN_RE = re.compile(r"[A-Za-z\u0600-\u06FF0-9]+")
+# Letters and digits only. The old range ``\u0600-\u06FF`` also contains
+# Arabic punctuation (``؟`` U+061F, ``،`` U+060C), so a question ending in
+# "الكرنك؟" produced the token "الكرنك؟" and never matched "الكرنك" in the
+# corpus; every Arabic question mark silently dropped its last keyword.
+_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def normalize_arabic(text: str) -> str:

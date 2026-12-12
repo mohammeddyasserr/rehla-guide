@@ -1,0 +1,3 @@
+# Optional: only needed when RATE_LIMIT_BACKEND=redis.
+# The default memory backend has no extra dependency.
+redis>=5,<6

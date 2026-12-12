@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -35,12 +36,32 @@ class VectorStoreError(Exception):
     pass
 
 
+def store_from_env(prefix: str = "REHLA_RAG") -> "ChromaStore":
+    """Build a store from ``<prefix>_CHROMA_DIR`` / ``<prefix>_COLLECTION``.
+
+    Defaults are unchanged: when the variables are unset, the production
+    ``backend/rag`` directory and ``rehlai_knowledge`` collection are used.
+    A staging deployment points these at a *copy* of the corpus so the
+    original restored collection is never written.
+    """
+    directory = os.getenv(f"{prefix}_CHROMA_DIR") or None
+    collection = os.getenv(f"{prefix}_COLLECTION") or None
+    return ChromaStore(persist_directory=directory, collection_name=collection)
+
+
 class ChromaStore:
     """Thin, explicit wrapper around a persistent Chroma collection."""
 
-    def __init__(self) -> None:
-        self.persist_directory = Path(CHROMA_PERSIST_DIRECTORY)
-        self.collection_name = CHROMA_COLLECTION_NAME
+    def __init__(
+        self,
+        persist_directory: str | Path | None = None,
+        collection_name: str | None = None,
+    ) -> None:
+        self.persist_directory = (
+            Path(persist_directory) if persist_directory is not None
+            else Path(CHROMA_PERSIST_DIRECTORY)
+        )
+        self.collection_name = collection_name or CHROMA_COLLECTION_NAME
         self._client = None
         self._collection = None
         self._dimension: Optional[int] = None

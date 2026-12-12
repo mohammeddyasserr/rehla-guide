@@ -3,9 +3,10 @@ fastapi==0.165.0
 langgraph>=0.2
 langgraph-checkpoint-postgres>=2.0,<3.0
 psycopg[binary]>=3.2,<4.0
+psycopg-pool>=3.2,<4.0
 openai>=1.0
 langchain-text-splitters==1.1.0
-numpy==2.5.5
+numpy==2.4.6
 pdfplumber==0.11.10
 psycopg2-binary==2.9.13
 pydantic==2.14.3
@@ -18,8 +19,5 @@ sentence-transformers==6.3.0
 SQLAlchemy==2.1.9
 torch==2.15.0
 uvicorn==0.54.0
-dotenv==0.9.9
 huggingface_hub==2.4.0
-openai
-ortools>=9.14,<10.0
 PyJWT[crypto]>=2.8,<3

@@ -253,6 +253,11 @@ def _search_nominatim(query: str) -> list:
         raise RuntimeError(f"Geocoding returned HTTP {exc.code}.") from exc
     except URLError as exc:
         raise RuntimeError(f"Could not reach the geocoding service: {exc.reason}") from exc
+    except TimeoutError as exc:
+        # A slow Nominatim answers with a socket read timeout, which is not a
+        # URLError. Left uncaught it escaped the collector's degradation path
+        # and turned a whole chat turn into a 502.
+        raise RuntimeError("The geocoding service timed out.") from exc
     except json.JSONDecodeError as exc:
         raise RuntimeError("Geocoding returned invalid JSON.") from exc
 

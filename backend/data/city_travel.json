@@ -1,0 +1,32 @@
+{
+  "_comment": "Inter-city travel table. Each row is DATA read by the scheduler. duration_min is a realistic road/transfer time, source is 'osrm' for a measured value or 'curated_estimate' for a documented estimate, and label is 'measured' or 'estimate'. A pair that is absent is derived from OSRM at planning time and, if that fails, from a straight-line estimate clearly labelled 'estimate'.",
+  "pairs": [
+    {
+      "from": "Luxor",
+      "to": "Aswan",
+      "mode": "road",
+      "duration_min": 200,
+      "source": "curated_estimate",
+      "label": "estimate",
+      "notes": "About 3 to 3.5 hours by road; no measured value is stored for this pair."
+    },
+    {
+      "from": "Cairo",
+      "to": "Alexandria",
+      "mode": "road",
+      "duration_min": 150,
+      "source": "curated_estimate",
+      "label": "estimate",
+      "notes": "About 2.5 hours by the desert road."
+    },
+    {
+      "from": "Cairo",
+      "to": "Giza",
+      "mode": "road",
+      "duration_min": 30,
+      "source": "curated_estimate",
+      "label": "estimate",
+      "notes": "Cairo and Giza share one urban base; this is an in-city transfer."
+    }
+  ]
+}

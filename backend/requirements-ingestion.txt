@@ -1,0 +1,2 @@
+# Optional Excel ingestion support. JSON and CSV work without this file.
+openpyxl>=3.1,<4

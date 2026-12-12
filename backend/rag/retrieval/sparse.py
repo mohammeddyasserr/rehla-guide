@@ -7,11 +7,30 @@ from typing import Any, Dict, List, Optional
 
 from rank_bm25 import BM25Okapi
 
+from rag.diagnostics import log_debug
 from rag.retrieval.normalize import tokenize
 from rag.vector_store import ChromaStore
 
 
 logger = logging.getLogger(__name__)
+
+
+def _index_text(doc: Dict[str, Any]) -> str:
+    """Content plus the place names, so a name query finds every section.
+
+    A practical chunk is structured JSON with English labels; the Arabic place
+    name lives only in its metadata. Without the metadata, "كم سعر تذكرة
+    الكرنك؟" could never retrieve the Karnak prices chunk.
+    """
+    metadata = doc.get("metadata") or {}
+    names: List[str] = []
+    if isinstance(metadata, dict):
+        for key in ("place_name", "name_arabic", "title"):
+            value = metadata.get(key)
+            if value:
+                names.append(str(value))
+    names.append(str(doc.get("content") or ""))
+    return " ".join(names)
 
 
 class SparseIndex:
@@ -38,7 +57,7 @@ class SparseIndex:
             seen.add(doc_id)
             docs.append(doc)
         self._docs = docs
-        self._tokenized = [tokenize(d["content"]) for d in docs]
+        self._tokenized = [tokenize(_index_text(d)) for d in docs]
         if docs:
             self._bm25 = BM25Okapi(self._tokenized)
         else:
@@ -48,6 +67,7 @@ class SparseIndex:
     def refresh(self) -> None:
         """Rebuild the BM25 index from the current ChromaDB contents."""
         self.rebuild(self.store.get_all_documents())
+        log_debug(logger, "sparse corpus_docs=%d bm25=%s", len(self._docs), self._bm25 is not None)
 
     # ------------------------------------------------------------------
     def search(self, query: str, top_k:Optional[int] = None) -> List[Dict[str, Any]]:
@@ -57,6 +77,13 @@ class SparseIndex:
         tokens = tokenize(query)
         if not tokens:
             return []
+        log_debug(
+            logger,
+            "sparse query=%r tokens=%d corpus_docs=%d",
+            query,
+            len(tokens),
+            len(self._docs),
+        )
         scores = self._bm25.get_scores(tokens)
         ranked = sorted(
             zip(range(len(self._docs)), scores), key=lambda pair: pair[1], reverse=True
@@ -75,6 +102,12 @@ class SparseIndex:
                     "score": float(score),
                 }
             )
+        log_debug(
+            logger,
+            "sparse hits=%d top_score=%s",
+            len(hits),
+            hits[0]["score"] if hits else None,
+        )
         return hits
 
     # ------------------------------------------------------------------

@@ -50,7 +50,11 @@ INITIAL_REQUIREMENTS = dict(
     must_visit_places=["Egyptian Museum"],
 )
 
-PLAN_TEXT = "PLAN SUMMARY"
+PLAN_TEXT = (
+    "Day 1: the plan starts at 09:00 and includes the Egyptian Museum. "
+    "Per-person total: 180 EGP. Group total: 180 EGP. "
+    "Not included: hotels, food, and inter-city transport."
+)
 
 
 def _decision(intent="plan", add=None, remove=None, clarification=None, **updates):
@@ -232,6 +236,21 @@ class PlanRevisionTests(PlanGraphTestCase):
         self.assertEqual(self.plan_place_ids(result), {"tower", "khan", "museum-cop"})
         self.assertIn("Removed Egyptian Museum.", result["response"])
 
+    def test_show_plan_request_repeats_the_plan_and_never_asks_to_change(self):
+        # Bring the plan to 3 days first, then replay the exact request twice.
+        self.send("Make it 3 days", _decision(duration_days=3))
+        text = "اديني خطه لمده 3 ايام بالاماكن الي اروحها و ايه الانشطه الي اعملها"
+
+        first = self.send(text, _decision())
+        second = self.send(text, _decision())
+
+        for result in (first, second):
+            self.assertEqual(result["response"], PLAN_TEXT)
+            self.assertFalse(result["requires_user_input"])
+            self.assertIsNone(result.get("clarification_prompt"))
+            self.assertTrue(result["plan_valid"])
+            self.assertNotIn("ما الذي تودّ تغييره", result["response"])
+
     def test_removing_an_optional_place_keeps_it_out(self):
         result = self.send("Drop Cairo Tower", _decision(remove=["Cairo Tower"]))
 
@@ -258,6 +277,28 @@ class PlanRevisionTests(PlanGraphTestCase):
         self.assertEqual(result["response"], question)
         self.assertTrue(result["requires_user_input"])
         self.assert_plan_unchanged(result)
+
+    def test_multi_city_destination_overrides_a_model_clarification(self):
+        # "عاوز الخطه يبقى فيها كل اماكن الاقصر و اسوان" is unambiguous: both
+        # cities are named. The model asked which Aswan places to add, so the
+        # plan never gained Aswan.
+        result = self.send(
+            "عاوز الخطه يبقى فيها كل اماكن الاقصر و اسوان",
+            _decision(
+                destination="Aswan",
+                clarification="هل تريد إضافة أماكن محددة في أسوان؟",
+            ),
+        )
+
+        self.assertTrue(result["plan_valid"], result.get("validation_errors"))
+        self.assertIsNone(result.get("clarification_prompt"))
+        self.assertFalse(result["requires_user_input"])
+        self.assertEqual(
+            result["trip_requirements"]["destination"], "Luxor, Aswan"
+        )
+        # A successful revision clears its snapshot and writes the summary.
+        self.assertIn("حدّثتُ خطتك", result["response"])
+        self.assertIn("الأقصر، أسوان", result["response"])
 
     def test_inexact_new_date_asks_instead_of_guessing(self):
         result = self.send("Move it to April", _decision(start_date="April"))
@@ -338,6 +379,14 @@ class PlanRevisionTests(PlanGraphTestCase):
 
         self.assertEqual(result["response"], "Yes.")
         self.assert_plan_unchanged(result)
+
+
+def test_revision_summary_localizes_a_multi_city_destination():
+    from agent.agents.revision.agent import _describe
+
+    assert _describe("destination", "Luxor, Aswan", {}, "ar") == (
+        "تم تغيير الوجهة إلى الأقصر، أسوان."
+    )
 
 
 if __name__ == "__main__":

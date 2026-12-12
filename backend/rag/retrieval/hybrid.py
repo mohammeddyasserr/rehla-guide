@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from rag.diagnostics import log_debug
 from rag.retrieval.dense import DenseRetriever
 from rag.retrieval.sparse import SparseIndex
 from rag.schemas import (
@@ -79,27 +80,50 @@ class HybridRetriever:
         sparse_hits: List[Dict[str, Any]] = []
         methods_used: List[str] = []
 
-        # Dense retrieval
-        dense_docs = self.dense.retrieve(
-            query,
-            top_k=result_dense_top_k,
-        )
-        if dense_docs:
-            methods_used.append("dense")
+        # A zero weight means the retriever is disabled for this query. Do not
+        # run it, and do not report it as a contributing method.
+        if self.dense_weight > 0:
+            dense_docs = self.dense.retrieve(
+                query,
+                top_k=result_dense_top_k,
+            )
+            if dense_docs:
+                methods_used.append("dense")
 
-        # Sparse retrieval
-        sparse_hits = self.sparse.search(
+        if self.sparse_weight > 0:
+            sparse_hits = self.sparse.search(
+                query,
+                top_k=result_sparse_top_k,
+            )
+            if sparse_hits:
+                methods_used.append("sparse")
+
+        log_debug(
+            logger,
+            "hybrid query=%r dense_docs=%d sparse_hits=%d methods=%s "
+            "weights=(%s,%s) top_k=%d",
             query,
-            top_k=result_sparse_top_k,
+            len(dense_docs),
+            len(sparse_hits),
+            methods_used,
+            self.dense_weight,
+            self.sparse_weight,
+            result_top_k,
         )
-        if sparse_hits:
-            methods_used.append("sparse")
 
         # Fuse dense and sparse results using RRF
         fused = self._rrf_fuse(
             dense_docs=dense_docs,
             sparse_hits=sparse_hits,
             rrf_k=result_rrf_k,
+        )
+
+        log_debug(
+            logger,
+            "hybrid fused=%d final=%d ids=%s",
+            len(fused),
+            len(fused[:result_top_k]),
+            [document.doc_id for document in fused[:result_top_k]],
         )
 
         return RetrievalResult(
@@ -121,19 +145,20 @@ class HybridRetriever:
 
         k = self.rrf_k if rrf_k is None else rrf_k
 
-        # Process dense results
-        for rank, doc in enumerate(dense_docs, start=1):
+        # Process dense results (skipped entirely when dense is disabled)
+        if self.dense_weight > 0:
+            for rank, doc in enumerate(dense_docs, start=1):
 
-            scores[doc.doc_id] = scores.get(doc.doc_id, 0.0) + (
-                self.dense_weight / (k + rank)
-            )
+                scores[doc.doc_id] = scores.get(doc.doc_id, 0.0) + (
+                    self.dense_weight / (k + rank)
+                )
 
-            first_seen.setdefault(doc.doc_id, doc)
+                first_seen.setdefault(doc.doc_id, doc)
 
         # Process sparse results
         sparse_doc_ids = set()
 
-        for rank, hit in enumerate(sparse_hits, start=1):
+        for rank, hit in enumerate(sparse_hits if self.sparse_weight > 0 else [], start=1):
 
             doc_id = hit["doc_id"]
             sparse_doc_ids.add(doc_id)
@@ -163,6 +188,7 @@ class HybridRetriever:
                         chunk_index=meta.get("chunk_index"),
                         language=meta.get("language"),
                     ),
+                    metadata=dict(meta),
                 )
 
         # Identify documents retrieved by both methods
@@ -184,8 +210,14 @@ class HybridRetriever:
             doc.score = scores[doc_id]
             doc.rank = rank
 
-            # Mark documents retrieved by both methods as HYBRID
-            if doc_id in dense_doc_ids and doc_id in sparse_doc_ids:
+            # Mark documents retrieved by both active methods as HYBRID. A
+            # disabled method (zero weight) never claims hybrid provenance.
+            if (
+                self.dense_weight > 0
+                and self.sparse_weight > 0
+                and doc_id in dense_doc_ids
+                and doc_id in sparse_doc_ids
+            ):
                 doc.source_type = SourceType.HYBRID
 
             fused.append(doc)

@@ -45,6 +45,10 @@ class GroqClientRotator:
                 OpenAI(
                     api_key=api_key.api_key.get_secret_value(),
                     base_url="https://api.groq.com/openai/v1",
+                    # A 429 is handled by the caller's grounded fallback. The
+                    # SDK's own retry loop made one rate-limited turn wait for
+                    # almost two minutes, so retries are disabled here.
+                    max_retries=0,
                 ),
             )
             for api_key in api_keys

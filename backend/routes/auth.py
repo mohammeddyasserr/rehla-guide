@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from services.auth import AuthenticatedUser, get_current_user, require_app_role
+from services.rate_limit import auth_rate_limit
 
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -141,7 +142,10 @@ def _auth_user(user_data: dict, role: Literal["user", "admin"] | None = None) ->
 
 
 @router.post("/signup", response_model=SignupResponse, status_code=status.HTTP_201_CREATED)
-def signup(payload: SignupRequest) -> SignupResponse:
+def signup(
+    payload: SignupRequest,
+    _rate_limit: None = Depends(auth_rate_limit),
+) -> SignupResponse:
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Name is required.")
@@ -152,7 +156,10 @@ def signup(payload: SignupRequest) -> SignupResponse:
 
 
 @router.post("/login", response_model=LoginResponse)
-def login(payload: LoginRequest) -> LoginResponse:
+def login(
+    payload: LoginRequest,
+    _rate_limit: None = Depends(auth_rate_limit),
+) -> LoginResponse:
     email = _normalize_email(payload.email)
     session = _supabase_request(
         "POST",

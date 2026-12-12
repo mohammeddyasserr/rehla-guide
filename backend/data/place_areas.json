@@ -1,0 +1,57 @@
+{
+  "_comment": "Optional place sub-areas. This is DATA: the planner groups stops inside one sub-area so a day does not zig-zag between districts. A place with no entry is still planned; it simply has no sub-area. Keys are the stable external_id values from the places table.",
+  "cities": {
+    "Luxor": {
+      "karnak_001": "east_bank",
+      "luxor_temple_001": "east_bank",
+      "valley_kings_001": "west_bank",
+      "hatshepsut_001": "west_bank",
+      "colossi_memnon_001": "west_bank"
+    },
+    "Aswan": {
+      "philae_001": "island",
+      "nubian_village_001": "island",
+      "high_dam_001": "high_dam",
+      "abu_simbel_001": "abu_simbel"
+    },
+    "Cairo": {
+      "khan_khalili_001": "islamic_cairo",
+      "al_azhar_001": "islamic_cairo",
+      "moez_street_001": "islamic_cairo",
+      "sultan_hassan_001": "islamic_cairo",
+      "citadel_001": "islamic_cairo",
+      "coptic_cairo_001": "old_cairo",
+      "nmec_001": "old_cairo",
+      "egyptian_museum_001": "downtown"
+    },
+    "Giza": {
+      "giza_pyramids_001": "giza_plateau",
+      "gem_001": "giza_plateau",
+      "saqqara_001": "saqqara",
+      "dahshur_001": "dahshur"
+    },
+    "Alexandria": {
+      "bibliotheca_001": "corniche",
+      "qaitbay_001": "corniche",
+      "kom_shoqafa_001": "city_centre"
+    },
+    "Siwa Oasis": {
+      "siwa_shali_fortress_001": "siwa_town",
+      "siwa_fatnas_island_001": "fatnas",
+      "siwa_cleopatra_spring_001": "cleopatra_spring"
+    },
+    "Saint Catherine": {
+      "saint_catherine_nabi_harun_001": "nabi_harun",
+      "saint_catherine_wadi_arbaein_001": "wadi_arbaein"
+    },
+    "Hurghada": {
+      "hurghada_marina_001": "marina",
+      "hurghada_old_town_001": "el_dahar"
+    },
+    "Sharm El-Sheikh": {
+      "sharm_naama_bay_001": "naama_bay",
+      "ras_mohammed_001": "ras_mohammed",
+      "sharm_old_market_001": "old_market"
+    }
+  }
+}
